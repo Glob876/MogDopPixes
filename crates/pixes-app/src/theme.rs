@@ -117,41 +117,41 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode, accent: AccentColor) {
     visuals.faint_bg_color = palette.paper;
     visuals.extreme_bg_color = palette.paper;
     visuals.override_text_color = Some(palette.ink);
-    visuals.window_stroke = Stroke::new(1.0, palette.line);
+    visuals.window_stroke = Stroke::new(1.0_f32, palette.line);
     visuals.selection.bg_fill = palette.wash;
-    visuals.selection.stroke = Stroke::new(1.0, palette.green);
+    visuals.selection.stroke = Stroke::new(1.0_f32, palette.green);
     visuals.hyperlink_color = palette.green;
     visuals.popup_shadow = egui::Shadow::NONE;
     visuals.window_shadow = egui::Shadow::NONE;
 
     visuals.widgets.noninteractive.bg_fill = palette.panel;
     visuals.widgets.noninteractive.weak_bg_fill = palette.panel;
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, palette.line);
-    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0, palette.ink);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, palette.line);
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, palette.ink);
     visuals.widgets.noninteractive.corner_radius = CornerRadius::ZERO;
 
     visuals.widgets.inactive.bg_fill = Color32::TRANSPARENT;
     visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, Color32::TRANSPARENT);
-    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0, palette.ink);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::TRANSPARENT);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, palette.ink);
     visuals.widgets.inactive.corner_radius = CornerRadius::ZERO;
 
     visuals.widgets.hovered.bg_fill = palette.wash;
     visuals.widgets.hovered.weak_bg_fill = palette.wash;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, palette.line);
-    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0, palette.ink);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, palette.line);
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, palette.ink);
     visuals.widgets.hovered.corner_radius = CornerRadius::ZERO;
 
     visuals.widgets.active.bg_fill = palette.wash;
     visuals.widgets.active.weak_bg_fill = palette.wash;
-    visuals.widgets.active.bg_stroke = Stroke::new(1.0, palette.green);
-    visuals.widgets.active.fg_stroke = Stroke::new(1.0, palette.green);
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, palette.green);
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, palette.green);
     visuals.widgets.active.corner_radius = CornerRadius::ZERO;
 
     visuals.widgets.open.bg_fill = palette.wash;
     visuals.widgets.open.weak_bg_fill = palette.wash;
-    visuals.widgets.open.bg_stroke = Stroke::new(1.0, palette.line);
-    visuals.widgets.open.fg_stroke = Stroke::new(1.0, palette.ink);
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, palette.line);
+    visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, palette.ink);
     visuals.widgets.open.corner_radius = CornerRadius::ZERO;
 
     style.visuals = visuals;

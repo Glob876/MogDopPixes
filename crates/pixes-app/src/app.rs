@@ -985,7 +985,7 @@ impl eframe::App for MogDopPixesApp {
                 .frame(
                     EguiFrame::NONE
                         .fill(palette.panel)
-                        .stroke(Stroke::new(1.0, palette.line)),
+                        .stroke(Stroke::new(1.0_f32, palette.line)),
                 )
                 .show(ctx, |ui| {
                     self.render_tool_rail(ui, palette);
@@ -998,7 +998,7 @@ impl eframe::App for MogDopPixesApp {
                 .frame(
                     EguiFrame::NONE
                         .fill(palette.panel)
-                        .stroke(Stroke::new(1.0, palette.line)),
+                        .stroke(Stroke::new(1.0_f32, palette.line)),
                 )
                 .show(ctx, |ui| {
                     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -1015,7 +1015,7 @@ impl eframe::App for MogDopPixesApp {
                 .frame(
                     EguiFrame::NONE
                         .fill(palette.panel)
-                        .stroke(Stroke::new(1.0, palette.line)),
+                        .stroke(Stroke::new(1.0_f32, palette.line)),
                 )
                 .show(ctx, |ui| {
                     self.render_timeline_panel(ui, palette);
@@ -1045,7 +1045,7 @@ impl MogDopPixesApp {
         ui.painter().rect_filled(rect, 0.0, p.paper);
         ui.painter().line_segment(
             [rect.left_bottom(), rect.right_bottom()],
-            Stroke::new(1.0, p.line),
+            Stroke::new(1.0_f32, p.line),
         );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(14.0, 0.0))));
         let lang = self.settings.language;
@@ -1057,7 +1057,7 @@ impl MogDopPixesApp {
             ui.add_space(-6.0);
             ui.label(RichText::new("Pixes").size(16.0).strong().color(p.green));
             EguiFrame::NONE
-                .stroke(Stroke::new(1.0, p.line))
+                .stroke(Stroke::new(1.0_f32, p.line))
                 .inner_margin(egui::Margin::symmetric(5, 2))
                 .show(ui, |ui| {
                     ui.label(RichText::new(env!("CARGO_PKG_VERSION")).monospace().size(9.0).color(p.muted));
@@ -1150,7 +1150,7 @@ impl MogDopPixesApp {
         ui.painter().rect_filled(rect, 0.0, p.panel);
         ui.painter().line_segment(
             [rect.left_bottom(), rect.right_bottom()],
-            Stroke::new(1.0, p.line),
+            Stroke::new(1.0_f32, p.line),
         );
         let lang = self.settings.language;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(10.0, 0.0))));
@@ -1370,13 +1370,13 @@ impl MogDopPixesApp {
         ui.painter().rect_filled(rect, 0.0, p.paper);
         ui.painter().line_segment(
             [rect.left_bottom(), rect.right_bottom()],
-            Stroke::new(1.0, p.line),
+            Stroke::new(1.0_f32, p.line),
         );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         child.horizontal_centered(|ui| {
             let tab_res = EguiFrame::NONE
                 .fill(p.panel)
-                .stroke(Stroke::new(1.0, p.line))
+                .stroke(Stroke::new(1.0_f32, p.line))
                 .inner_margin(egui::Margin::symmetric(14, 6))
                 .show(ui, |ui| {
                     ui.horizontal(|ui| {
@@ -1399,7 +1399,7 @@ impl MogDopPixesApp {
                         if self.dirty {
                             EguiFrame::NONE
                                 .fill(p.wash)
-                                .stroke(Stroke::new(1.0, p.warn))
+                                .stroke(Stroke::new(1.0_f32, p.warn))
                                 .inner_margin(egui::Margin::symmetric(5, 1))
                                 .show(ui, |ui| {
                                     ui.label(
@@ -1418,7 +1418,7 @@ impl MogDopPixesApp {
             let tab_rect = tab_res.response.rect;
             ui.painter().line_segment(
                 [tab_rect.left_bottom(), tab_rect.right_bottom()],
-                Stroke::new(2.0, p.green),
+                Stroke::new(2.0_f32, p.green),
             );
 
             ui.label(
@@ -1536,12 +1536,12 @@ impl MogDopPixesApp {
 
             ui.painter().rect_filled(bg_rect, 0.0, bg_c);
             ui.painter()
-                .rect_stroke(bg_rect, 0.0, Stroke::new(1.0, p.line), egui::StrokeKind::Outside);
+                .rect_stroke(bg_rect, 0.0, Stroke::new(1.0_f32, p.line), egui::StrokeKind::Outside);
             ui.painter().rect_filled(fg_rect, 0.0, fg_c);
             ui.painter()
-                .rect_stroke(fg_rect, 0.0, Stroke::new(2.0, p.panel), egui::StrokeKind::Outside);
+                .rect_stroke(fg_rect, 0.0, Stroke::new(2.0_f32, p.panel), egui::StrokeKind::Outside);
             ui.painter()
-                .rect_stroke(fg_rect, 0.0, Stroke::new(1.0, p.line), egui::StrokeKind::Outside);
+                .rect_stroke(fg_rect, 0.0, Stroke::new(1.0_f32, p.line), egui::StrokeKind::Outside);
 
             let swap_rect = Rect::from_min_size(rect.max - Vec2::splat(20.0), Vec2::splat(18.0));
             let swap_resp = ui.interact(swap_rect, ui.id().with("swap_fg_bg"), Sense::click());
@@ -1557,7 +1557,7 @@ impl MogDopPixesApp {
         ui.painter().rect_filled(rect, 0.0, p.panel);
         ui.painter().line_segment(
             [rect.left_bottom(), rect.right_bottom()],
-            Stroke::new(1.0, p.line),
+            Stroke::new(1.0_f32, p.line),
         );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(10.0, 0.0))));
         child.horizontal_centered(|ui| {
@@ -1715,14 +1715,14 @@ impl MogDopPixesApp {
                 let px = art_rect.left() + x as f32 * self.zoom;
                 clipped.line_segment(
                     [Pos2::new(px, art_rect.top()), Pos2::new(px, art_rect.bottom())],
-                    Stroke::new(1.0, grid_color),
+                    Stroke::new(1.0_f32, grid_color),
                 );
             }
             for y in 1..self.document.height {
                 let py = art_rect.top() + y as f32 * self.zoom;
                 clipped.line_segment(
                     [Pos2::new(art_rect.left(), py), Pos2::new(art_rect.right(), py)],
-                    Stroke::new(1.0, grid_color),
+                    Stroke::new(1.0_f32, grid_color),
                 );
             }
         }
@@ -1753,7 +1753,7 @@ impl MogDopPixesApp {
         clipped.rect_stroke(
             art_rect,
             0.0,
-            Stroke::new(1.0, p.board_mark),
+            Stroke::new(1.0_f32, p.board_mark),
             egui::StrokeKind::Outside,
         );
 
@@ -1783,7 +1783,7 @@ impl MogDopPixesApp {
                 ),
                 Vec2::splat(self.zoom),
             );
-            clipped.rect_stroke(pr, 0.0, Stroke::new(1.0, p.green), egui::StrokeKind::Inside);
+            clipped.rect_stroke(pr, 0.0, Stroke::new(1.0_f32, p.green), egui::StrokeKind::Inside);
         }
 
         // Zoom controls bottom-right
@@ -1793,7 +1793,7 @@ impl MogDopPixesApp {
         );
         ui.painter().rect_filled(zoom_rect, 0.0, p.panel);
         ui.painter()
-            .rect_stroke(zoom_rect, 0.0, Stroke::new(1.0, p.line), egui::StrokeKind::Inside);
+            .rect_stroke(zoom_rect, 0.0, Stroke::new(1.0_f32, p.line), egui::StrokeKind::Inside);
         let mut zui = ui.new_child(egui::UiBuilder::new().max_rect(zoom_rect.shrink(2.0)));
         zui.horizontal_centered(|ui| {
             if icon_button(ui, Icon::Minus, 24.0, false, p.muted, p.wash, p.green, p.wash, "Уменьшить").clicked() {
@@ -2105,7 +2105,7 @@ impl MogDopPixesApp {
                                 ui.painter().rect_stroke(
                                     sr,
                                     0.0,
-                                    Stroke::new(1.5, p.ink),
+                                    Stroke::new(1.5_f32, p.ink),
                                     egui::StrokeKind::Outside,
                                 );
                                 let dot = Rect::from_center_size(sr.center(), Vec2::splat(5.0));
@@ -2114,7 +2114,7 @@ impl MogDopPixesApp {
                                 ui.painter().rect_stroke(
                                     sr,
                                     0.0,
-                                    Stroke::new(1.0, p.ink),
+                                    Stroke::new(1.0_f32, p.ink),
                                     egui::StrokeKind::Outside,
                                 );
                             }
@@ -2186,7 +2186,7 @@ impl MogDopPixesApp {
                         ui.painter().rect_stroke(
                             rect,
                             0.0,
-                            Stroke::new(1.0, p.line),
+                            Stroke::new(1.0_f32, p.line),
                             egui::StrokeKind::Outside,
                         );
                     }
@@ -2271,9 +2271,9 @@ impl MogDopPixesApp {
                     };
                     let row_bg = if active { p.wash } else { Color32::TRANSPARENT };
                     let row_stroke = if active {
-                        Stroke::new(1.0, p.green)
+                        Stroke::new(1.0_f32, p.green)
                     } else {
-                        Stroke::new(1.0, p.line)
+                        Stroke::new(1.0_f32, p.line)
                     };
                     EguiFrame::NONE
                         .fill(row_bg)
@@ -2446,7 +2446,7 @@ impl MogDopPixesApp {
                         ui.painter().rect_stroke(
                             rect,
                             0.0,
-                            Stroke::new(if active { 2.0 } else { 1.0 }, if active { p.green } else { p.line }),
+                            Stroke::new(if active { 2.0 } else { 1.0_f32 }, if active { p.green } else { p.line }),
                             egui::StrokeKind::Inside,
                         );
                         ui.painter().text(
@@ -2468,7 +2468,7 @@ impl MogDopPixesApp {
 
     fn render_status_bar(&self, ui: &mut egui::Ui, p: Palette) {
         let rect = ui.allocate_space(Vec2::new(ui.available_width(), 24.0)).1;
-        ui.painter().line_segment([rect.left_top(), rect.right_top()], Stroke::new(1.0, p.line));
+        ui.painter().line_segment([rect.left_top(), rect.right_top()], Stroke::new(1.0_f32, p.line));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(12.0, 0.0))));
         child.horizontal_centered(|ui| {
             let coords = self
@@ -2506,7 +2506,7 @@ impl MogDopPixesApp {
 
     fn render_mobile_tools_strip(&mut self, ui: &mut egui::Ui, p: Palette) {
         let rect = ui.allocate_space(Vec2::new(ui.available_width(), 42.0)).1;
-        ui.painter().line_segment([rect.left_top(), rect.right_top()], Stroke::new(1.0, p.line));
+        ui.painter().line_segment([rect.left_top(), rect.right_top()], Stroke::new(1.0_f32, p.line));
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(6.0, 2.0))));
         egui::ScrollArea::horizontal().show(&mut child, |ui| {
             ui.horizontal(|ui| {
@@ -2565,7 +2565,7 @@ impl MogDopPixesApp {
 
     fn render_mobile_dock(&mut self, ui: &mut egui::Ui, p: Palette) {
         let rect = ui.allocate_space(Vec2::new(ui.available_width(), 44.0)).1;
-        ui.painter().line_segment([rect.left_top(), rect.right_top()], Stroke::new(1.0, p.line));
+        ui.painter().line_segment([rect.left_top(), rect.right_top()], Stroke::new(1.0_f32, p.line));
         let col_w = rect.width() / 4.0;
         let lang = self.settings.language;
         let tabs = [
@@ -2648,7 +2648,7 @@ impl MogDopPixesApp {
             .frame(
                 EguiFrame::window(&ctx.style())
                     .fill(p.panel)
-                    .stroke(Stroke::new(1.0, p.line))
+                    .stroke(Stroke::new(1.0_f32, p.line))
                     .shadow(egui::Shadow::NONE)
                     .corner_radius(CornerRadius::ZERO),
             )
@@ -2907,7 +2907,7 @@ impl MogDopPixesApp {
                         // Title block
                         EguiFrame::NONE
                             .fill(p.panel)
-                            .stroke(Stroke::new(1.0, p.line))
+                            .stroke(Stroke::new(1.0_f32, p.line))
                             .inner_margin(egui::Margin::same(if is_mobile { 16 } else { 24 }))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
@@ -3012,7 +3012,7 @@ impl MogDopPixesApp {
     fn render_start_actions(&mut self, ui: &mut egui::Ui, p: Palette, lang: Language) {
         EguiFrame::NONE
             .fill(p.panel)
-            .stroke(Stroke::new(1.0, p.line))
+            .stroke(Stroke::new(1.0_f32, p.line))
             .inner_margin(egui::Margin::same(16))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -3056,7 +3056,7 @@ impl MogDopPixesApp {
                     .add_sized(
                         btn_size,
                         egui::Button::new(RichText::new(tr(lang, "Новый проект…", "New project…")).size(12.0))
-                            .stroke(Stroke::new(1.0, p.line))
+                            .stroke(Stroke::new(1.0_f32, p.line))
                             .corner_radius(CornerRadius::ZERO),
                     )
                     .clicked()
@@ -3076,7 +3076,7 @@ impl MogDopPixesApp {
                             ))
                             .size(12.0),
                         )
-                        .stroke(Stroke::new(1.0, p.line))
+                        .stroke(Stroke::new(1.0_f32, p.line))
                         .corner_radius(CornerRadius::ZERO),
                     )
                     .clicked()
@@ -3091,7 +3091,7 @@ impl MogDopPixesApp {
                         egui::Button::new(
                             RichText::new(tr(lang, "Открыть пример спрайта", "Open sample sprite")).size(12.0),
                         )
-                        .stroke(Stroke::new(1.0, p.line))
+                        .stroke(Stroke::new(1.0_f32, p.line))
                         .corner_radius(CornerRadius::ZERO),
                     )
                     .clicked()
@@ -3107,7 +3107,7 @@ impl MogDopPixesApp {
                     if ui
                         .add(
                             egui::Button::new(RichText::new(tr(lang, "Настройки", "Settings")).size(11.0))
-                                .stroke(Stroke::new(1.0, p.line))
+                                .stroke(Stroke::new(1.0_f32, p.line))
                                 .corner_radius(CornerRadius::ZERO),
                         )
                         .clicked()
@@ -3117,7 +3117,7 @@ impl MogDopPixesApp {
                     if ui
                         .add(
                             egui::Button::new(RichText::new(tr(lang, "Горячие клавиши", "Hotkeys")).size(11.0))
-                                .stroke(Stroke::new(1.0, p.line))
+                                .stroke(Stroke::new(1.0_f32, p.line))
                                 .corner_radius(CornerRadius::ZERO),
                         )
                         .clicked()
@@ -3127,7 +3127,7 @@ impl MogDopPixesApp {
                     if ui
                         .add(
                             egui::Button::new(RichText::new(tr(lang, "Справка", "Help")).size(11.0))
-                                .stroke(Stroke::new(1.0, p.line))
+                                .stroke(Stroke::new(1.0_f32, p.line))
                                 .corner_radius(CornerRadius::ZERO),
                         )
                         .clicked()
@@ -3153,7 +3153,7 @@ impl MogDopPixesApp {
 
         EguiFrame::NONE
             .fill(p.panel)
-            .stroke(Stroke::new(1.0, p.line))
+            .stroke(Stroke::new(1.0_f32, p.line))
             .inner_margin(egui::Margin::same(16))
             .show(ui, |ui| {
                 ui.set_width(ui.available_width());
@@ -3187,7 +3187,7 @@ impl MogDopPixesApp {
                 if items.is_empty() {
                     EguiFrame::NONE
                         .fill(p.paper)
-                        .stroke(Stroke::new(1.0, p.line))
+                        .stroke(Stroke::new(1.0_f32, p.line))
                         .inner_margin(egui::Margin::same(14))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
@@ -3224,7 +3224,7 @@ impl MogDopPixesApp {
                         );
                         EguiFrame::NONE
                             .fill(p.paper)
-                            .stroke(Stroke::new(1.0, p.line))
+                            .stroke(Stroke::new(1.0_f32, p.line))
                             .inner_margin(egui::Margin::symmetric(10, 8))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
@@ -3256,7 +3256,7 @@ impl MogDopPixesApp {
                                                         .size(11.0)
                                                         .color(p.green),
                                                 )
-                                                .stroke(Stroke::new(1.0, p.green))
+                                                .stroke(Stroke::new(1.0_f32, p.green))
                                                 .corner_radius(CornerRadius::ZERO),
                                             )
                                             .clicked()
@@ -3333,7 +3333,7 @@ impl MogDopPixesApp {
                             .size(11.0)
                             .color(p.warn),
                     )
-                    .stroke(Stroke::new(1.0, p.warn))
+                    .stroke(Stroke::new(1.0_f32, p.warn))
                     .corner_radius(CornerRadius::ZERO),
                 )
                 .clicked()
@@ -3343,7 +3343,7 @@ impl MogDopPixesApp {
             if ui
                 .add(
                     egui::Button::new(RichText::new(tr(lang, "Отмена", "Cancel")).size(11.0))
-                        .stroke(Stroke::new(1.0, p.line))
+                        .stroke(Stroke::new(1.0_f32, p.line))
                         .corner_radius(CornerRadius::ZERO),
                 )
                 .clicked()
@@ -3393,7 +3393,7 @@ impl MogDopPixesApp {
                         .color(if active { p.on_green } else { p.ink }),
                 )
                 .fill(if active { p.green } else { p.paper })
-                .stroke(Stroke::new(1.0, if active { p.green } else { p.line }))
+                .stroke(Stroke::new(1.0_f32, if active { p.green } else { p.line }))
                 .corner_radius(CornerRadius::ZERO);
                 if ui.add(btn).clicked() {
                     self.settings_tab = tab;
@@ -3531,7 +3531,7 @@ impl MogDopPixesApp {
                             ui.painter().rect_stroke(
                                 sr,
                                 0.0,
-                                Stroke::new(1.0, p.ink),
+                                Stroke::new(1.0_f32, p.ink),
                                 egui::StrokeKind::Inside,
                             );
                             if ui
@@ -3610,7 +3610,7 @@ impl MogDopPixesApp {
                                                 .size(10.0)
                                                 .color(if conflict { p.warn } else { p.ink }),
                                         )
-                                        .stroke(Stroke::new(1.0, border))
+                                        .stroke(Stroke::new(1.0_f32, border))
                                         .corner_radius(CornerRadius::ZERO),
                                     )
                                     .clicked()

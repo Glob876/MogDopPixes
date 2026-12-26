@@ -1,4 +1,4 @@
-import { initSync } from "./wasm/mogdoppixes_core";
+import { initSync } from "./wasm-app/mogdoppixes_app";
 import { coreBinary } from "./wasm-binary";
 export function initializeCore(): void {
   const binary = Uint8Array.from(atob(coreBinary), (character) =>
