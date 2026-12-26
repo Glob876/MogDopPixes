@@ -24,7 +24,7 @@ export function mountLayout() {
   document.querySelector<HTMLDivElement>("#app")!.innerHTML = `
   <header class="app-header">
     <a class="brand" href="./" aria-label="MogDopPixes"> <img src="./icon.svg" alt="" width="26" height="26"/><span>MogDop<span class="brand-accent">Pixes</span></span></a>
-    <span class="prototype-badge">0.1.0</span>
+    <span class="prototype-badge">0.1.1</span>
     <div class="header-spacer"></div>
     <span class="local-note">${icon("image")} Локальная обработка файлов</span>
     ${button("help", "Справка и горячие клавиши", 'data-action="help"')}

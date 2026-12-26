@@ -1,6 +1,6 @@
 {
   "name": "mogdoppixes",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Пиксельный редактор со слоями и покадровой анимацией",
   "license": "GPL-3.0-only",

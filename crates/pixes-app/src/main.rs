@@ -1,3 +1,5 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 //! Native desktop launcher for MogDopPixes (egui).
 #[cfg(not(target_arch = "wasm32"))]
 fn main() -> eframe::Result<()> {

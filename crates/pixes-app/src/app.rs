@@ -1060,7 +1060,7 @@ impl MogDopPixesApp {
                 .stroke(Stroke::new(1.0, p.line))
                 .inner_margin(egui::Margin::symmetric(5, 2))
                 .show(ui, |ui| {
-                    ui.label(RichText::new("0.1.0").monospace().size(9.0).color(p.muted));
+                    ui.label(RichText::new(env!("CARGO_PKG_VERSION")).monospace().size(9.0).color(p.muted));
                 });
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -3631,7 +3631,7 @@ impl MogDopPixesApp {
                     }
                 }
                 SettingsTab::Help => {
-                    ui.label(RichText::new("MogDopPixes 0.1.0").size(13.0).strong());
+                    ui.label(RichText::new(concat!("MogDopPixes ", env!("CARGO_PKG_VERSION"))).size(13.0).strong());
                     ui.label(
                         RichText::new(tr(
                             lang,

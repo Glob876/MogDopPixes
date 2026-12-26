@@ -1623,7 +1623,7 @@ dependencies = [
 
 [[package]]
 name = "mogdoppixes-app"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "base64",
  "eframe",
@@ -1644,7 +1644,7 @@ dependencies = [
 
 [[package]]
 name = "mogdoppixes-core"
-version = "0.0.1"
+version = "0.1.1"
 dependencies = [
  "wasm-bindgen",
 ]
