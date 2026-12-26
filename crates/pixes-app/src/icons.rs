@@ -50,6 +50,8 @@ pub enum Icon {
     Image,
     Close,
     Settings,
+    Home,
+    Warning,
 }
 
 fn px(painter: &Painter, rect: Rect, x: f32, y: f32, w: f32, h: f32, color: Color32) {
@@ -366,6 +368,21 @@ pub fn draw_icon(painter: &Painter, rect: Rect, icon: Icon, color: Color32) {
             px(painter, square, 5.0, 3.0, 2.0, 3.5, color);
             px(painter, square, 9.5, 6.5, 2.0, 3.5, color);
             px(painter, square, 6.5, 10.0, 2.0, 3.5, color);
+        }
+        Icon::Home => {
+            px(painter, square, 7.0, 2.0, 2.0, 1.5, color);
+            px(painter, square, 5.0, 3.5, 6.0, 1.5, color);
+            px(painter, square, 3.0, 5.0, 10.0, 1.5, color);
+            px(painter, square, 2.0, 6.5, 12.0, 1.5, color);
+            px_outline(painter, square, 3.5, 7.5, 9.0, 6.5, color);
+            px(painter, square, 6.5, 10.0, 3.0, 4.0, color);
+        }
+        Icon::Warning => {
+            px(painter, square, 7.0, 2.0, 2.0, 2.0, color);
+            px(painter, square, 5.5, 4.0, 5.0, 2.0, color);
+            px(painter, square, 4.0, 6.0, 8.0, 2.5, color);
+            px(painter, square, 2.5, 8.5, 11.0, 3.0, color);
+            px(painter, square, 2.0, 11.5, 12.0, 2.0, color);
         }
     }
 }

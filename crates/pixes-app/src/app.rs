@@ -5,16 +5,21 @@ use crate::files::{
     export_gif, export_jasc_pal, export_jpeg, export_png, export_spritesheet, extract_palette,
     import_bytes, parse_palette,
 };
+use crate::i18n::{blend_label, tool_label, tr};
 use crate::icons::{draw_icon, icon_button, Icon};
 use crate::pixelfont::glyph_5x7;
-use crate::platform::{open_file_async, read_storage, save_file, write_storage, Inbox};
+use crate::platform::{
+    current_timestamp_secs, open_file_async, save_file, set_before_unload, Inbox,
+};
 use crate::raster::{apply_color_adjust, rectangle_mask, translate_cel, BrushOptions, Raster};
+use crate::recents::{format_relative_time, RecentProjects};
 use crate::render::{
     composite_frame, composite_with_overlay, format_hex, parse_hex, rgba_to_color_image,
 };
+use crate::settings::{key_to_name, AccentColor, HotkeyAction, Language, Settings};
 use crate::theme::{apply_theme, install_fonts, Palette, ThemeMode};
 use egui::{
-    Color32, Context, CornerRadius, Frame as EguiFrame, Key, Modifiers, Pos2, Rect, RichText,
+    Color32, Context, CornerRadius, Frame as EguiFrame, Key, Pos2, Rect, RichText,
     Sense, Stroke, TextureHandle, TextureOptions, Vec2,
 };
 use mogdoppixes_core::{apply_palette as core_apply_palette, flood_mask, resize_nearest, transform};
@@ -57,41 +62,34 @@ impl Tool {
     ];
 
     pub fn label_ru(self) -> &'static str {
+        tool_label(self, Language::Ru)
+    }
+
+    pub fn label(self, lang: Language) -> &'static str {
+        tool_label(self, lang)
+    }
+
+    pub fn hotkey_action(self) -> HotkeyAction {
         match self {
-            Tool::Pencil => "Карандаш",
-            Tool::Eraser => "Ластик",
-            Tool::Fill => "Заливка",
-            Tool::Eyedropper => "Пипетка",
-            Tool::Line => "Линия",
-            Tool::Square => "Прямоугольник",
-            Tool::Circle => "Эллипс",
-            Tool::Gradient => "Градиент",
-            Tool::Select => "Выделение",
-            Tool::Wand => "Волшебная палочка",
-            Tool::Dither => "Дизеринг",
-            Tool::Text => "Текст",
-            Tool::Move => "Перемещение",
-            Tool::Hand => "Рука",
+            Tool::Pencil => HotkeyAction::Pencil,
+            Tool::Eraser => HotkeyAction::Eraser,
+            Tool::Fill => HotkeyAction::Fill,
+            Tool::Eyedropper => HotkeyAction::Eyedropper,
+            Tool::Line => HotkeyAction::Line,
+            Tool::Square => HotkeyAction::Square,
+            Tool::Circle => HotkeyAction::Circle,
+            Tool::Gradient => HotkeyAction::Gradient,
+            Tool::Select => HotkeyAction::Select,
+            Tool::Wand => HotkeyAction::Wand,
+            Tool::Dither => HotkeyAction::Dither,
+            Tool::Text => HotkeyAction::Text,
+            Tool::Move => HotkeyAction::Move,
+            Tool::Hand => HotkeyAction::Hand,
         }
     }
 
     pub fn shortcut(self) -> &'static str {
-        match self {
-            Tool::Pencil => "B",
-            Tool::Eraser => "E",
-            Tool::Fill => "G",
-            Tool::Eyedropper => "I",
-            Tool::Line => "L",
-            Tool::Square => "U",
-            Tool::Circle => "O",
-            Tool::Gradient => "",
-            Tool::Select => "M",
-            Tool::Wand => "W",
-            Tool::Dither => "D",
-            Tool::Text => "T",
-            Tool::Move => "V",
-            Tool::Hand => "H",
-        }
+        self.hotkey_action().default_key()
     }
 
     pub fn icon(self) -> Icon {
@@ -136,6 +134,23 @@ enum InboxPurpose {
     Palette,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum SettingsTab {
+    General,
+    Appearance,
+    Hotkeys,
+    Help,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum PendingAction {
+    NewProject,
+    OpenFile,
+    OpenRecent(String),
+    OpenSample,
+    CloseApp,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum ModalDialog {
     None,
@@ -146,7 +161,8 @@ enum ModalDialog {
     Adjust,
     FrameSettings,
     TextPrompt { x: i32, y: i32 },
-    Help,
+    Settings,
+    UnsavedChanges,
 }
 
 struct StrokeSession {
@@ -166,8 +182,17 @@ struct Clipboard {
 
 pub struct MogDopPixesApp {
     document: PixelDocument,
+    doc_id: String,
     history: History,
     theme: ThemeMode,
+    settings: Settings,
+    recents: RecentProjects,
+    show_start_menu: bool,
+    settings_tab: SettingsTab,
+    capturing_hotkey: Option<HotkeyAction>,
+    pending_action: Option<PendingAction>,
+    allow_close: bool,
+    last_before_unload: bool,
     dirty: bool,
     selected_layer: usize,
     selected_frame: usize,
@@ -229,22 +254,39 @@ pub struct MogDopPixesApp {
 impl MogDopPixesApp {
     pub fn new(cc: &eframe::CreationContext<'_>, initial_theme: Option<ThemeMode>) -> Self {
         install_fonts(&cc.egui_ctx);
-        let stored_theme = match read_storage("pixes-theme").as_deref() {
-            Some("dark") => Some(ThemeMode::Dark),
-            Some("light") => Some(ThemeMode::Light),
-            _ => None,
-        };
-        let theme = initial_theme.or(stored_theme).unwrap_or(ThemeMode::Light);
-        apply_theme(&cc.egui_ctx, theme);
+        let mut settings = Settings::load();
+        if let Some(theme) = initial_theme {
+            settings.theme = theme;
+        }
+        let theme = settings.theme;
+        apply_theme(&cc.egui_ctx, theme, settings.accent);
 
+        let recents = RecentProjects::load();
         let document = sample_document();
+        let doc_id = "sample".to_string();
         let fg = parse_hex(FOREST_PALETTE[2]);
         let bg = parse_hex("#f7f6f2");
+        let show_start_menu = settings.show_start_menu;
+        let default_width = settings.default_width.to_string();
+        let default_height = settings.default_height.to_string();
+        let default_fps = settings.default_fps;
+        let default_grid = settings.default_grid;
+
+        set_before_unload(false);
 
         Self {
             document,
+            doc_id,
             history: History::default(),
             theme,
+            settings,
+            recents,
+            show_start_menu,
+            settings_tab: SettingsTab::General,
+            capturing_hotkey: None,
+            pending_action: None,
+            allow_close: false,
+            last_before_unload: false,
             dirty: false,
             selected_layer: 0,
             selected_frame: 0,
@@ -259,14 +301,14 @@ impl MogDopPixesApp {
             mirror_x: false,
             mirror_y: false,
             wrap: false,
-            show_grid: false,
+            show_grid: default_grid,
             onion_skin: false,
             custom_board_bg: None,
             zoom: 6.0,
             pan: Vec2::ZERO,
             fit_requested: true,
             playing: false,
-            fps: 6,
+            fps: default_fps,
             last_frame_time: 0.0,
             selection: None,
             clipboard: None,
@@ -277,8 +319,8 @@ impl MogDopPixesApp {
             palette_preset_idx: 0,
             toast: None,
             new_name: "Новый спрайт".to_string(),
-            new_width: "64".to_string(),
-            new_height: "64".to_string(),
+            new_width: default_width,
+            new_height: default_height,
             rename_buf: String::new(),
             export_format: ExportFormat::Png,
             export_scale: 4,
@@ -302,25 +344,122 @@ impl MogDopPixesApp {
         self.toast = Some((msg.into(), ctx.input(|i| i.time) + 3.0));
     }
 
+    fn apply_current_theme(&self, ctx: &Context) {
+        apply_theme(ctx, self.theme, self.settings.accent);
+    }
+
     fn toggle_theme(&mut self, ctx: &Context) {
         self.theme = match self.theme {
             ThemeMode::Light => ThemeMode::Dark,
             ThemeMode::Dark => ThemeMode::Light,
         };
-        apply_theme(ctx, self.theme);
-        write_storage(
-            "pixes-theme",
-            match self.theme {
-                ThemeMode::Light => "light",
-                ThemeMode::Dark => "dark",
-            },
-        );
+        self.settings.theme = self.theme;
+        self.apply_current_theme(ctx);
+        self.settings.save();
+    }
+
+    fn sync_before_unload(&mut self) {
+        let should_warn = self.dirty && self.settings.confirm_unsaved;
+        if should_warn != self.last_before_unload {
+            set_before_unload(should_warn);
+            self.last_before_unload = should_warn;
+        }
+    }
+
+    fn record_current_recent(&mut self, source_label: &str) {
+        if !self.settings.autosave_recents {
+            return;
+        }
+        let id = self.doc_id.clone();
+        self.recents.record(&id, &self.document, source_label);
+    }
+
+    fn make_doc_id(name: &str) -> String {
+        let stamp = current_timestamp_secs();
+        let slug: String = name
+            .chars()
+            .filter(|ch| ch.is_alphanumeric() || *ch == '-' || *ch == '_')
+            .take(32)
+            .collect();
+        if slug.is_empty() {
+            format!("doc-{stamp}")
+        } else {
+            format!("{slug}-{stamp}")
+        }
+    }
+
+    fn request_action(&mut self, action: PendingAction) {
+        if self.dirty && self.settings.confirm_unsaved {
+            self.pending_action = Some(action);
+            self.modal = ModalDialog::UnsavedChanges;
+        } else {
+            self.execute_pending_action(action);
+        }
+    }
+
+    fn execute_pending_action(&mut self, action: PendingAction) {
+        match action {
+            PendingAction::NewProject => {
+                self.new_width = self.settings.default_width.to_string();
+                self.new_height = self.settings.default_height.to_string();
+                self.new_name = tr(self.settings.language, "Новый спрайт", "New sprite").to_string();
+                self.modal = ModalDialog::NewProject;
+            }
+            PendingAction::OpenFile => {
+                self.inbox_purpose = InboxPurpose::Project;
+                open_file_async(
+                    self.inbox.clone(),
+                    ".pixes,.png,.jpg,.jpeg,.webp,.gif,.ase,.aseprite",
+                );
+            }
+            PendingAction::OpenRecent(id) => {
+                if let Ok(doc) = self.recents.open(&id) {
+                    self.history.clear();
+                    self.doc_id = id.clone();
+                    self.document = doc;
+                    self.selected_layer = 0;
+                    self.selected_frame = 0;
+                    self.selection = None;
+                    self.dirty = false;
+                    self.fit_requested = true;
+                    self.canvas_dirty = true;
+                    self.thumbs_dirty = true;
+                    self.show_start_menu = false;
+                    self.sync_before_unload();
+                    self.record_current_recent("recent");
+                }
+            }
+            PendingAction::OpenSample => {
+                self.history.clear();
+                self.doc_id = "sample".to_string();
+                self.document = sample_document();
+                self.selected_layer = 0;
+                self.selected_frame = 0;
+                self.selection = None;
+                self.dirty = false;
+                self.fit_requested = true;
+                self.canvas_dirty = true;
+                self.thumbs_dirty = true;
+                self.show_start_menu = false;
+                self.sync_before_unload();
+            }
+            PendingAction::CloseApp => {
+                self.allow_close = true;
+            }
+        }
+    }
+
+    fn open_settings(&mut self, tab: SettingsTab) {
+        self.settings_tab = tab;
+        self.capturing_hotkey = None;
+        self.modal = ModalDialog::Settings;
     }
 
     fn mark_changed(&mut self) {
         self.dirty = true;
         self.canvas_dirty = true;
         self.thumbs_dirty = true;
+        self.sync_before_unload();
     }
 
     fn clamp_indices(&mut self) {
@@ -381,19 +520,33 @@ impl MogDopPixesApp {
         }
     }
 
-    fn save_project_file(&mut self, ctx: &Context) {
+    fn save_project_file(&mut self, ctx: &Context) -> bool {
         match self.document.to_json() {
             Ok(json) => {
                 let filename = format!("{}.pixes", self.document.name);
                 match save_file(&filename, json.as_bytes()) {
-                    Ok(()) => {
+                    Ok(true) => {
                         self.dirty = false;
-                        self.show_toast(ctx, format!("Сохранено: {filename}"));
+                        self.sync_before_unload();
+                        self.record_current_recent(&filename);
+                        let msg = match self.settings.language {
+                            Language::Ru => format!("Сохранено: {filename}"),
+                            Language::En => format!("Saved: {filename}"),
+                        };
+                        self.show_toast(ctx, msg);
+                        true
                     }
-                    Err(err) => self.show_toast(ctx, err),
+                    Ok(false) => false,
+                    Err(err) => {
+                        self.show_toast(ctx, err);
+                        false
+                    }
                 }
             }
-            Err(err) => self.show_toast(ctx, err),
+            Err(err) => {
+                self.show_toast(ctx, err);
+                false
+            }
         }
     }
 
@@ -581,6 +734,7 @@ impl MogDopPixesApp {
                 InboxPurpose::Project => match import_bytes(&item.name, &item.bytes) {
                     Ok(doc) => {
                         self.history.clear();
+                        self.doc_id = Self::make_doc_id(&item.name);
                         self.document = doc;
                         self.selected_layer = 0;
                         self.selected_frame = 0;
@@ -589,7 +743,14 @@ impl MogDopPixesApp {
                         self.fit_requested = true;
                         self.canvas_dirty = true;
                         self.thumbs_dirty = true;
-                        self.show_toast(ctx, format!("Открыт файл: {}", item.name));
+                        self.show_start_menu = false;
+                        self.sync_before_unload();
+                        self.record_current_recent(&item.name);
+                        let msg = match self.settings.language {
+                            Language::Ru => format!("Открыт файл: {}", item.name),
+                            Language::En => format!("Opened file: {}", item.name),
+                        };
+                        self.show_toast(ctx, msg);
                     }
                     Err(err) => self.show_toast(ctx, err),
                 },
@@ -599,7 +760,10 @@ impl MogDopPixesApp {
                         Ok(colors) => {
                             self.history.push(self.document.clone());
                             self.document.palette = colors;
-                            self.show_toast(ctx, "Палитра загружена");
+                            self.show_toast(
+                                ctx,
+                                tr(self.settings.language, "Палитра загружена", "Palette loaded"),
+                            );
                         }
                         Err(err) => self.show_toast(ctx, err),
                     }
@@ -609,7 +773,29 @@ impl MogDopPixesApp {
     }
 
     fn handle_shortcuts(&mut self, ctx: &Context) {
-        if ctx.wants_keyboard_input() || self.modal != ModalDialog::None {
+        if let Some(target_action) = self.capturing_hotkey {
+            let events = ctx.input(|i| i.events.clone());
+            for event in events {
+                if let egui::Event::Key {
+                    key,
+                    pressed: true,
+                    ..
+                } = event
+                {
+                    if key == Key::Escape {
+                        self.capturing_hotkey = None;
+                    } else if let Some(name) = key_to_name(key) {
+                        self.settings.hotkeys.set(target_action, name.to_string());
+                        self.settings.save();
+                        self.capturing_hotkey = None;
+                    }
+                    break;
+                }
+            }
+            return;
+        }
+
+        if ctx.wants_keyboard_input() || self.modal != ModalDialog::None || self.show_start_menu {
             return;
         }
         let events = ctx.input(|i| i.events.clone());
@@ -626,13 +812,13 @@ impl MogDopPixesApp {
                         Key::Z if mods.shift => self.redo(),
                         Key::Z => self.undo(),
                         Key::Y => self.redo(),
-                        Key::S => self.save_project_file(ctx),
-                        Key::E => self.modal = ModalDialog::Export,
-                        Key::O => {
-                            self.inbox_purpose = InboxPurpose::Project;
-                            open_file_async(self.inbox.clone(), ".pixes,.png,.jpg,.jpeg,.webp,.gif,.ase,.aseprite");
+                        Key::S => {
+                            self.save_project_file(ctx);
                         }
-                        Key::N => self.modal = ModalDialog::NewProject,
+                        Key::E => self.modal = ModalDialog::Export,
+                        Key::O => self.request_action(PendingAction::OpenFile),
+                        Key::N => self.request_action(PendingAction::NewProject),
+                        Key::Comma => self.open_settings(SettingsTab::General),
                         Key::C => self.copy_selection(ctx, false),
                         Key::X => self.copy_selection(ctx, true),
                         Key::V => self.paste_clipboard(ctx),
@@ -644,24 +830,32 @@ impl MogDopPixesApp {
                     }
                 } else {
                     match key {
-                        Key::B => self.tool = Tool::Pencil,
-                        Key::E => self.tool = Tool::Eraser,
-                        Key::G => self.tool = Tool::Fill,
-                        Key::I => self.tool = Tool::Eyedropper,
-                        Key::L => self.tool = Tool::Line,
-                        Key::U => self.tool = Tool::Square,
-                        Key::O => self.tool = Tool::Circle,
-                        Key::M => self.tool = Tool::Select,
-                        Key::W => self.tool = Tool::Wand,
-                        Key::D => self.tool = Tool::Dither,
-                        Key::T => self.tool = Tool::Text,
-                        Key::V => self.tool = Tool::Move,
-                        Key::H => self.tool = Tool::Hand,
-                        Key::F => self.fit_requested = true,
                         Key::Escape => self.selection = None,
                         Key::Delete | Key::Backspace => self.clear_selection(ctx),
-                        Key::Space => self.playing = !self.playing,
-                        _ => {}
+                        _ => {
+                            if let Some(action) = self.settings.hotkeys.action_for_key(key) {
+                                match action {
+                                    HotkeyAction::Pencil => self.tool = Tool::Pencil,
+                                    HotkeyAction::Eraser => self.tool = Tool::Eraser,
+                                    HotkeyAction::Fill => self.tool = Tool::Fill,
+                                    HotkeyAction::Eyedropper => self.tool = Tool::Eyedropper,
+                                    HotkeyAction::Line => self.tool = Tool::Line,
+                                    HotkeyAction::Square => self.tool = Tool::Square,
+                                    HotkeyAction::Circle => self.tool = Tool::Circle,
+                                    HotkeyAction::Gradient => self.tool = Tool::Gradient,
+                                    HotkeyAction::Select => self.tool = Tool::Select,
+                                    HotkeyAction::Wand => self.tool = Tool::Wand,
+                                    HotkeyAction::Dither => self.tool = Tool::Dither,
+                                    HotkeyAction::Text => self.tool = Tool::Text,
+                                    HotkeyAction::Move => self.tool = Tool::Move,
+                                    HotkeyAction::Hand => self.tool = Tool::Hand,
+                                    HotkeyAction::FitCanvas => self.fit_requested = true,
+                                    HotkeyAction::ToggleGrid => self.show_grid = !self.show_grid,
+                                    HotkeyAction::ToggleOnion => self.onion_skin = !self.onion_skin,
+                                    HotkeyAction::PlayPause => self.playing = !self.playing,
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -722,15 +916,45 @@ impl MogDopPixesApp {
 
 impl eframe::App for MogDopPixesApp {
     fn update(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        if ctx.input(|i| i.viewport().close_requested()) {
+            if self.dirty && self.settings.confirm_unsaved && !self.allow_close {
+                ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+                self.pending_action = Some(PendingAction::CloseApp);
+                self.modal = ModalDialog::UnsavedChanges;
+            }
+        }
+        if self.allow_close {
+            self.allow_close = false;
+            self.dirty = false;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            return;
+        }
+
         self.process_inbox(ctx);
         self.handle_shortcuts(ctx);
         self.update_animation(ctx);
         self.ensure_canvas_texture(ctx);
         self.ensure_thumbs(ctx);
 
-        let palette = Palette::for_mode(self.theme);
+        let palette = Palette::for_mode_and_accent(self.theme, self.settings.accent);
         let screen_w = ctx.screen_rect().width();
         let is_mobile = screen_w < 760.0;
+
+        if self.show_start_menu {
+            egui::TopBottomPanel::top("start_header")
+                .frame(EguiFrame::NONE.fill(palette.paper))
+                .show(ctx, |ui| {
+                    self.render_header(ui, palette, is_mobile);
+                });
+            egui::CentralPanel::default()
+                .frame(EguiFrame::NONE.fill(palette.paper))
+                .show(ctx, |ui| {
+                    self.render_start_menu(ui, palette, is_mobile);
+                });
+            self.render_modals(ctx, palette);
+            self.render_toast(ctx, palette);
+            return;
+        }
 
         // Top Header + Menu bar + Document bar
         egui::TopBottomPanel::top("top_chrome")
@@ -824,6 +1048,7 @@ impl MogDopPixesApp {
             Stroke::new(1.0, p.line),
         );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(14.0, 0.0))));
+        let lang = self.settings.language;
         child.horizontal_centered(|ui| {
             // Pixel brand mark
             let (icon_rect, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
@@ -853,7 +1078,7 @@ impl MogDopPixesApp {
                     p.wash,
                     p.green,
                     p.wash,
-                    "Переключить тему",
+                    tr(lang, "Переключить тему", "Toggle theme"),
                 )
                 .clicked()
                 {
@@ -862,24 +1087,58 @@ impl MogDopPixesApp {
                 }
                 if icon_button(
                     ui,
-                    Icon::Help,
+                    Icon::Settings,
                     30.0,
-                    false,
+                    self.modal == ModalDialog::Settings && self.settings_tab != SettingsTab::Help,
                     p.muted,
                     p.wash,
                     p.green,
                     p.wash,
-                    "Справка и горячие клавиши",
+                    tr(lang, "Настройки (Ctrl+,)", "Settings (Ctrl+,)"),
                 )
                 .clicked()
                 {
-                    self.modal = ModalDialog::Help;
+                    self.open_settings(SettingsTab::General);
+                }
+                if icon_button(
+                    ui,
+                    Icon::Help,
+                    30.0,
+                    self.modal == ModalDialog::Settings && self.settings_tab == SettingsTab::Help,
+                    p.muted,
+                    p.wash,
+                    p.green,
+                    p.wash,
+                    tr(lang, "Справка и горячие клавиши", "Help & hotkeys"),
+                )
+                .clicked()
+                {
+                    self.open_settings(SettingsTab::Help);
+                }
+                if icon_button(
+                    ui,
+                    Icon::Home,
+                    30.0,
+                    self.show_start_menu,
+                    p.muted,
+                    p.wash,
+                    p.green,
+                    p.wash,
+                    tr(lang, "Главное меню", "Start menu"),
+                )
+                .clicked()
+                {
+                    self.show_start_menu = !self.show_start_menu;
                 }
                 if !is_mobile {
                     ui.label(
-                        RichText::new("Локальная обработка файлов")
-                            .size(11.0)
-                            .color(p.muted),
+                        RichText::new(tr(
+                            lang,
+                            "Локальная обработка файлов",
+                            "Local file processing",
+                        ))
+                        .size(11.0)
+                        .color(p.muted),
                     );
                 }
             });
@@ -893,33 +1152,46 @@ impl MogDopPixesApp {
             [rect.left_bottom(), rect.right_bottom()],
             Stroke::new(1.0, p.line),
         );
+        let lang = self.settings.language;
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect.shrink2(Vec2::new(10.0, 0.0))));
         child.horizontal_centered(|ui| {
-            ui.menu_button(RichText::new("Файл").size(12.0), |ui| {
-                if ui.button("Новый проект…  Ctrl+N").clicked() {
-                    self.modal = ModalDialog::NewProject;
-                    ui.close_menu();
-                }
-                if ui.button("Открыть…  Ctrl+O").clicked() {
-                    self.inbox_purpose = InboxPurpose::Project;
-                    open_file_async(self.inbox.clone(), ".pixes,.png,.jpg,.jpeg,.webp,.gif,.ase,.aseprite");
+            ui.menu_button(RichText::new(tr(lang, "Файл", "File")).size(12.0), |ui| {
+                if ui.button(tr(lang, "Главное меню…", "Start menu…")).clicked() {
+                    self.show_start_menu = true;
                     ui.close_menu();
                 }
                 ui.separator();
-                if ui.button("Сохранить .pixes  Ctrl+S").clicked() {
+                if ui.button(tr(lang, "Новый проект…  Ctrl+N", "New project…  Ctrl+N")).clicked() {
+                    self.request_action(PendingAction::NewProject);
+                    ui.close_menu();
+                }
+                if ui.button(tr(lang, "Открыть…  Ctrl+O", "Open…  Ctrl+O")).clicked() {
+                    self.request_action(PendingAction::OpenFile);
+                    ui.close_menu();
+                }
+                ui.separator();
+                if ui.button(tr(lang, "Сохранить .pixes  Ctrl+S", "Save .pixes  Ctrl+S")).clicked() {
                     let ctx = ui.ctx().clone();
                     self.save_project_file(&ctx);
                     ui.close_menu();
                 }
-                if ui.button("Экспорт…  Ctrl+E").clicked() {
+                if ui.button(tr(lang, "Экспорт…  Ctrl+E", "Export…  Ctrl+E")).clicked() {
                     self.modal = ModalDialog::Export;
+                    ui.close_menu();
+                }
+                ui.separator();
+                if ui.button(tr(lang, "Настройки…  Ctrl+,", "Settings…  Ctrl+,")).clicked() {
+                    self.open_settings(SettingsTab::General);
                     ui.close_menu();
                 }
             });
 
-            ui.menu_button(RichText::new("Правка").size(12.0), |ui| {
+            ui.menu_button(RichText::new(tr(lang, "Правка", "Edit")).size(12.0), |ui| {
                 if ui
-                    .add_enabled(self.history.can_undo(), egui::Button::new("Отменить  Ctrl+Z"))
+                    .add_enabled(
+                        self.history.can_undo(),
+                        egui::Button::new(tr(lang, "Отменить  Ctrl+Z", "Undo  Ctrl+Z")),
+                    )
                     .clicked()
                 {
                     self.undo();
@@ -928,7 +1200,11 @@ impl MogDopPixesApp {
                 if ui
                     .add_enabled(
                         self.history.can_redo(),
-                        egui::Button::new("Повторить  Ctrl+Shift+Z"),
+                        egui::Button::new(tr(
+                            lang,
+                            "Повторить  Ctrl+Shift+Z",
+                            "Redo  Ctrl+Shift+Z",
+                        )),
                     )
                     .clicked()
                 {
@@ -936,99 +1212,107 @@ impl MogDopPixesApp {
                     ui.close_menu();
                 }
                 ui.separator();
-                if ui.button("Копировать  Ctrl+C").clicked() {
+                if ui.button(tr(lang, "Копировать  Ctrl+C", "Copy  Ctrl+C")).clicked() {
                     let ctx = ui.ctx().clone();
                     self.copy_selection(&ctx, false);
                     ui.close_menu();
                 }
-                if ui.button("Вырезать  Ctrl+X").clicked() {
+                if ui.button(tr(lang, "Вырезать  Ctrl+X", "Cut  Ctrl+X")).clicked() {
                     let ctx = ui.ctx().clone();
                     self.copy_selection(&ctx, true);
                     ui.close_menu();
                 }
                 if ui
-                    .add_enabled(self.clipboard.is_some(), egui::Button::new("Вставить  Ctrl+V"))
+                    .add_enabled(
+                        self.clipboard.is_some(),
+                        egui::Button::new(tr(lang, "Вставить  Ctrl+V", "Paste  Ctrl+V")),
+                    )
                     .clicked()
                 {
                     let ctx = ui.ctx().clone();
                     self.paste_clipboard(&ctx);
                     ui.close_menu();
                 }
-                if ui.button("Выделить всё  Ctrl+A").clicked() {
+                if ui.button(tr(lang, "Выделить всё  Ctrl+A", "Select all  Ctrl+A")).clicked() {
                     let len = (self.document.width * self.document.height) as usize;
                     self.selection = Some(vec![1; len]);
                     ui.close_menu();
                 }
-                if ui.button("Снять выделение  Esc").clicked() {
+                if ui.button(tr(lang, "Снять выделение  Esc", "Deselect  Esc")).clicked() {
                     self.selection = None;
                     ui.close_menu();
                 }
-                if ui.button("Очистить  Del").clicked() {
+                if ui.button(tr(lang, "Очистить  Del", "Clear  Del")).clicked() {
                     let ctx = ui.ctx().clone();
                     self.clear_selection(&ctx);
                     ui.close_menu();
                 }
                 ui.separator();
-                if ui.button("Цветокоррекция…").clicked() {
+                if ui.button(tr(lang, "Цветокоррекция…", "Color adjust…")).clicked() {
                     self.adjust_brightness = 0;
                     self.adjust_contrast = 0;
                     self.modal = ModalDialog::Adjust;
                     ui.close_menu();
                 }
-                if ui.button("Применить палитру к слою").clicked() {
+                if ui.button(tr(lang, "Применить палитру к слою", "Apply palette to layer")).clicked() {
                     let ctx = ui.ctx().clone();
                     self.apply_palette_to_layer(&ctx);
                     ui.close_menu();
                 }
             });
 
-            ui.menu_button(RichText::new("Холст").size(12.0), |ui| {
-                if ui.button("Размер холста…").clicked() {
+            ui.menu_button(RichText::new(tr(lang, "Холст", "Canvas")).size(12.0), |ui| {
+                if ui.button(tr(lang, "Размер холста…", "Canvas size…")).clicked() {
                     self.resize_w = self.document.width.to_string();
                     self.resize_h = self.document.height.to_string();
                     self.modal = ModalDialog::Resize;
                     ui.close_menu();
                 }
-                if ui.button("Повернуть на 90°").clicked() {
+                if ui.button(tr(lang, "Повернуть на 90°", "Rotate 90°")).clicked() {
                     self.apply_canvas_transform(2);
                     ui.close_menu();
                 }
-                if ui.button("Отразить по горизонтали").clicked() {
+                if ui.button(tr(lang, "Отразить по горизонтали", "Flip horizontal")).clicked() {
                     self.apply_canvas_transform(0);
                     ui.close_menu();
                 }
-                if ui.button("Отразить по вертикали").clicked() {
+                if ui.button(tr(lang, "Отразить по вертикали", "Flip vertical")).clicked() {
                     self.apply_canvas_transform(1);
                     ui.close_menu();
                 }
                 ui.separator();
-                if ui.button("Сбросить фон просмотра").clicked() {
+                if ui.button(tr(lang, "Сбросить фон просмотра", "Reset viewport background")).clicked() {
                     self.custom_board_bg = None;
                     ui.close_menu();
                 }
             });
 
-            ui.menu_button(RichText::new("Вид").size(12.0), |ui| {
-                if ui.checkbox(&mut self.show_grid, "Пиксельная сетка").clicked() {
+            ui.menu_button(RichText::new(tr(lang, "Вид", "View")).size(12.0), |ui| {
+                if ui.checkbox(&mut self.show_grid, tr(lang, "Пиксельная сетка", "Pixel grid")).clicked() {
                     ui.close_menu();
                 }
-                if ui.checkbox(&mut self.onion_skin, "Калька кадров").clicked() {
+                if ui.checkbox(&mut self.onion_skin, tr(lang, "Калька кадров", "Onion skin")).clicked() {
                     ui.close_menu();
                 }
-                if ui.button("Вписать холст  F").clicked() {
+                if ui.button(tr(lang, "Вписать холст  F", "Fit canvas  F")).clicked() {
                     self.fit_requested = true;
                     ui.close_menu();
                 }
-                if ui.button("Сменить тему").clicked() {
+                if ui.button(tr(lang, "Сменить тему", "Toggle theme")).clicked() {
                     let ctx = ui.ctx().clone();
                     self.toggle_theme(&ctx);
+                    ui.close_menu();
+                }
+                ui.separator();
+                if ui.button(tr(lang, "Настройки…", "Settings…")).clicked() {
+                    self.open_settings(SettingsTab::Appearance);
                     ui.close_menu();
                 }
             });
 
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let export_btn = egui::Button::new(
-                    RichText::new("Экспорт").size(11.0).color(p.on_green),
+                    RichText::new(tr(lang, "Экспорт", "Export")).size(11.0).color(p.on_green),
                 )
                 .fill(p.green)
                 .corner_radius(CornerRadius::ZERO);
@@ -1038,7 +1322,7 @@ impl MogDopPixesApp {
                 if !is_mobile {
                     if ui
                         .add(
-                            egui::Button::new(RichText::new("Сохранить").size(11.0))
+                            egui::Button::new(RichText::new(tr(lang, "Сохранить", "Save")).size(11.0))
                                 .corner_radius(CornerRadius::ZERO),
                         )
                         .clicked()
@@ -1056,7 +1340,7 @@ impl MogDopPixesApp {
                     p.wash,
                     p.green,
                     p.wash,
-                    "Повторить · Ctrl+Shift+Z",
+                    tr(lang, "Повторить · Ctrl+Shift+Z", "Redo · Ctrl+Shift+Z"),
                 )
                 .clicked()
                 {
@@ -1071,7 +1355,7 @@ impl MogDopPixesApp {
                     p.wash,
                     p.green,
                     p.wash,
-                    "Отменить · Ctrl+Z",
+                    tr(lang, "Отменить · Ctrl+Z", "Undo · Ctrl+Z"),
                 )
                 .clicked()
                 {
@@ -1115,9 +1399,18 @@ impl MogDopPixesApp {
                         if self.dirty {
                             EguiFrame::NONE
                                 .fill(p.wash)
+                                .stroke(Stroke::new(1.0, p.warn))
                                 .inner_margin(egui::Margin::symmetric(5, 1))
                                 .show(ui, |ui| {
-                                    ui.label(RichText::new("изменён").size(9.0).color(p.muted));
+                                    ui.label(
+                                        RichText::new(tr(
+                                            self.settings.language,
+                                            "не сохранён",
+                                            "unsaved",
+                                        ))
+                                        .size(9.0)
+                                        .color(p.warn),
+                                    );
                                 });
                         }
                     });
@@ -1143,11 +1436,11 @@ impl MogDopPixesApp {
                 p.wash,
                 p.green,
                 p.wash,
-                "Новый проект",
+                tr(self.settings.language, "Новый проект", "New project"),
             )
             .clicked()
             {
-                self.modal = ModalDialog::NewProject;
+                self.request_action(PendingAction::NewProject);
             }
         });
     }
@@ -1167,10 +1460,12 @@ impl MogDopPixesApp {
                     ui.add_space(7.0);
                 }
                 let active = self.tool == tool;
-                let tip = if tool.shortcut().is_empty() {
-                    tool.label_ru().to_string()
+                let key_hint = self.settings.hotkeys.get(tool.hotkey_action());
+                let label = tool.label(self.settings.language);
+                let tip = if key_hint.is_empty() {
+                    label.to_string()
                 } else {
-                    format!("{} ({})", tool.label_ru(), tool.shortcut())
+                    format!("{label} ({key_hint})")
                 };
                 let color = if active { p.green } else { p.muted };
                 if icon_button(ui, tool.icon(), 34.0, active, color, p.wash, p.green, p.wash, &tip)
@@ -1268,7 +1563,11 @@ impl MogDopPixesApp {
         child.horizontal_centered(|ui| {
             let (ir, _) = ui.allocate_exact_size(Vec2::splat(15.0), Sense::hover());
             draw_icon(ui.painter(), ir, self.tool.icon(), p.green);
-            ui.label(RichText::new(self.tool.label_ru()).size(11.0).color(p.ink));
+            ui.label(
+                RichText::new(self.tool.label(self.settings.language))
+                    .size(11.0)
+                    .color(p.ink),
+            );
             ui.separator();
 
             if !is_mobile {
@@ -1934,11 +2233,18 @@ impl MogDopPixesApp {
                     ui.horizontal(|ui| {
                         let mut blend = layer.blend;
                         egui::ComboBox::from_id_salt("layer_blend")
-                            .selected_text(RichText::new(blend.label_ru()).size(10.0))
+                            .selected_text(RichText::new(blend_label(blend, self.settings.language)).size(10.0))
                             .width(120.0)
                             .show_ui(ui, |ui| {
                                 for mode in BlendMode::ALL {
-                                    if ui.selectable_value(&mut blend, mode, mode.label_ru()).clicked() {
+                                    if ui
+                                        .selectable_value(
+                                            &mut blend,
+                                            mode,
+                                            blend_label(mode, self.settings.language),
+                                        )
+                                        .clicked()
+                                    {
                                         self.document.layers[self.selected_layer].blend = mode;
                                         self.mark_changed();
                                     }
@@ -2169,10 +2475,20 @@ impl MogDopPixesApp {
                 .hover_pixel
                 .map(|(x, y)| format!("{x}, {y}"))
                 .unwrap_or_else(|| "—".to_string());
+            let lang = self.settings.language;
+            let state_label = if self.dirty {
+                tr(lang, "Не сохранён", "Unsaved")
+            } else {
+                tr(lang, "Готово", "Ready")
+            };
+            let state_color = if self.dirty { p.warn } else { p.muted };
             ui.label(
-                RichText::new(format!("Готово  /  {}  /  {}", self.tool.label_ru(), coords))
-                    .size(10.0)
-                    .color(p.muted),
+                RichText::new(format!(
+                    "{state_label}  /  {}  /  {coords}",
+                    self.tool.label(lang)
+                ))
+                .size(10.0)
+                .color(state_color),
             );
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
@@ -2251,11 +2567,12 @@ impl MogDopPixesApp {
         let rect = ui.allocate_space(Vec2::new(ui.available_width(), 44.0)).1;
         ui.painter().line_segment([rect.left_top(), rect.right_top()], Stroke::new(1.0, p.line));
         let col_w = rect.width() / 4.0;
+        let lang = self.settings.language;
         let tabs = [
-            (MobileDrawer::None, Icon::Pencil, "Холст"),
-            (MobileDrawer::Palette, Icon::Palette, "Палитра"),
-            (MobileDrawer::Layers, Icon::Layers, "Слои"),
-            (MobileDrawer::Timeline, Icon::Frame, "Кадры"),
+            (MobileDrawer::None, Icon::Pencil, tr(lang, "Холст", "Canvas")),
+            (MobileDrawer::Palette, Icon::Palette, tr(lang, "Палитра", "Palette")),
+            (MobileDrawer::Layers, Icon::Layers, tr(lang, "Слои", "Layers")),
+            (MobileDrawer::Timeline, Icon::Frame, tr(lang, "Кадры", "Frames")),
         ];
         for (idx, (drawer, icon, label)) in tabs.into_iter().enumerate() {
             let tab_rect = Rect::from_min_size(
@@ -2308,19 +2625,22 @@ impl MogDopPixesApp {
         if self.modal == ModalDialog::None {
             return;
         }
+        let lang = self.settings.language;
         let mut close = false;
         let title = match &self.modal {
-            ModalDialog::NewProject => "Новый проект",
-            ModalDialog::Rename => "Переименовать проект",
-            ModalDialog::Export => "Экспорт",
-            ModalDialog::Resize => "Размер холста",
-            ModalDialog::Adjust => "Цветокоррекция",
-            ModalDialog::FrameSettings => "Длительность кадра",
-            ModalDialog::TextPrompt { .. } => "Пиксельный текст",
-            ModalDialog::Help => "Справка и горячие клавиши",
+            ModalDialog::NewProject => tr(lang, "Новый проект", "New project"),
+            ModalDialog::Rename => tr(lang, "Переименовать проект", "Rename project"),
+            ModalDialog::Export => tr(lang, "Экспорт", "Export"),
+            ModalDialog::Resize => tr(lang, "Размер холста", "Canvas size"),
+            ModalDialog::Adjust => tr(lang, "Цветокоррекция", "Color adjust"),
+            ModalDialog::FrameSettings => tr(lang, "Длительность кадра", "Frame duration"),
+            ModalDialog::TextPrompt { .. } => tr(lang, "Пиксельный текст", "Pixel text"),
+            ModalDialog::Settings => tr(lang, "Настройки", "Settings"),
+            ModalDialog::UnsavedChanges => tr(lang, "Несохранённые изменения", "Unsaved changes"),
             ModalDialog::None => "",
         };
 
+        let max_modal_w = (ctx.screen_rect().width() - 28.0).clamp(260.0, 620.0);
         egui::Window::new(title)
             .collapsible(false)
             .resizable(false)
@@ -2329,29 +2649,32 @@ impl MogDopPixesApp {
                 EguiFrame::window(&ctx.style())
                     .fill(p.panel)
                     .stroke(Stroke::new(1.0, p.line))
+                    .shadow(egui::Shadow::NONE)
                     .corner_radius(CornerRadius::ZERO),
             )
             .show(ctx, |ui| {
-                ui.set_min_width(280.0);
+                ui.set_max_width(max_modal_w);
+                ui.set_min_width(max_modal_w.min(280.0));
                 match self.modal.clone() {
                     ModalDialog::NewProject => {
-                        ui.label("Название:");
+                        ui.label(tr(lang, "Название:", "Name:"));
                         ui.text_edit_singleline(&mut self.new_name);
                         ui.horizontal(|ui| {
-                            ui.label("Ширина:");
+                            ui.label(tr(lang, "Ширина:", "Width:"));
                             ui.add(egui::TextEdit::singleline(&mut self.new_width).desired_width(60.0));
-                            ui.label("Высота:");
+                            ui.label(tr(lang, "Высота:", "Height:"));
                             ui.add(egui::TextEdit::singleline(&mut self.new_height).desired_width(60.0));
                         });
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
-                            if ui.button("Создать").clicked() {
-                                let w = self.new_width.trim().parse::<u32>().unwrap_or(64);
-                                let h = self.new_height.trim().parse::<u32>().unwrap_or(64);
+                            if ui.button(tr(lang, "Создать", "Create")).clicked() {
+                                let w = self.new_width.trim().parse::<u32>().unwrap_or(self.settings.default_width);
+                                let h = self.new_height.trim().parse::<u32>().unwrap_or(self.settings.default_height);
                                 let pal = FOREST_PALETTE.iter().map(|s| s.to_string()).collect();
                                 match PixelDocument::new(w, h, self.new_name.trim(), pal) {
                                     Ok(doc) => {
                                         self.history.clear();
+                                        self.doc_id = Self::make_doc_id(&doc.name);
                                         self.document = doc;
                                         self.selected_layer = 0;
                                         self.selected_frame = 0;
@@ -2360,12 +2683,15 @@ impl MogDopPixesApp {
                                         self.fit_requested = true;
                                         self.canvas_dirty = true;
                                         self.thumbs_dirty = true;
+                                        self.show_start_menu = false;
+                                        self.sync_before_unload();
+                                        self.record_current_recent("new");
                                         close = true;
                                     }
                                     Err(err) => self.show_toast(ctx, err),
                                 }
                             }
-                            if ui.button("Отмена").clicked() {
+                            if ui.button(tr(lang, "Отмена", "Cancel")).clicked() {
                                 close = true;
                             }
                         });
@@ -2405,7 +2731,7 @@ impl MogDopPixesApp {
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
                             if ui.button("Скачать").clicked() {
-                                let res: Result<(), String> = match self.export_format {
+                                let res: Result<bool, String> = match self.export_format {
                                     ExportFormat::Png => export_png(&self.document, self.selected_frame, self.export_scale)
                                         .and_then(|b| save_file(&format!("{}.png", self.document.name), &b)),
                                     ExportFormat::Jpeg => export_jpeg(&self.document, self.selected_frame, self.export_scale)
@@ -2414,15 +2740,19 @@ impl MogDopPixesApp {
                                         .and_then(|b| save_file(&format!("{}.gif", self.document.name), &b)),
                                     ExportFormat::Sheet => export_spritesheet(&self.document, self.export_scale, self.export_columns)
                                         .and_then(|(png, json)| {
-                                            save_file(&format!("{}-sheet.png", self.document.name), &png)?;
-                                            save_file(&format!("{}-sheet.json", self.document.name), json.as_bytes())
+                                            let saved = save_file(&format!("{}-sheet.png", self.document.name), &png)?;
+                                            if saved {
+                                                save_file(&format!("{}-sheet.json", self.document.name), json.as_bytes())?;
+                                            }
+                                            Ok(saved)
                                         }),
                                 };
                                 match res {
-                                    Ok(()) => {
-                                        self.show_toast(ctx, "Экспорт готов");
+                                    Ok(true) => {
+                                        self.show_toast(ctx, tr(lang, "Экспорт готов", "Export ready"));
                                         close = true;
                                     }
+                                    Ok(false) => {}
                                     Err(err) => self.show_toast(ctx, err),
                                 }
                             }
@@ -2533,15 +2863,13 @@ impl MogDopPixesApp {
                             }
                         });
                     }
-                    ModalDialog::Help => {
-                        ui.label("B — карандаш, E — ластик, G — заливка, I — пипетка");
-                        ui.label("L — линия, U — прямоугольник, O — эллипс");
-                        ui.label("M — выделение, W — палочка, D — дизеринг, T — текст");
-                        ui.label("V — перемещение, H — рука, F — вписать холст");
-                        ui.label("Ctrl+Z / Ctrl+Shift+Z — отмена и повтор");
-                        ui.label("Пробел — воспроизвести/пауза анимации");
-                        ui.add_space(8.0);
-                        if ui.button("Закрыть").clicked() {
+                    ModalDialog::Settings => {
+                        if self.render_settings_content(ui, ctx, p) {
+                            close = true;
+                        }
+                    }
+                    ModalDialog::UnsavedChanges => {
+                        if self.render_unsaved_content(ui, ctx, p) {
                             close = true;
                         }
                     }
@@ -2550,8 +2878,815 @@ impl MogDopPixesApp {
             });
 
         if close {
+            if self.modal == ModalDialog::Settings {
+                self.capturing_hotkey = None;
+            }
+            if self.modal == ModalDialog::UnsavedChanges {
+                self.pending_action = None;
+            }
             self.modal = ModalDialog::None;
         }
+    }
+
+    fn render_start_menu(&mut self, ui: &mut egui::Ui, p: Palette, is_mobile: bool) {
+        let lang = self.settings.language;
+        let is_en = lang == Language::En;
+        let now = current_timestamp_secs();
+
+        egui::ScrollArea::vertical().show(ui, |ui| {
+            let max_w = if is_mobile {
+                (ui.available_width() - 24.0).max(260.0)
+            } else {
+                (ui.available_width() - 48.0).clamp(320.0, 920.0)
+            };
+
+            ui.vertical_centered(|ui| {
+                ui.add_space(if is_mobile { 16.0 } else { 36.0 });
+                ui.allocate_ui(Vec2::new(max_w, 0.0), |ui| {
+                    ui.vertical(|ui| {
+                        // Title block
+                        EguiFrame::NONE
+                            .fill(p.panel)
+                            .stroke(Stroke::new(1.0, p.line))
+                            .inner_margin(egui::Margin::same(if is_mobile { 16 } else { 24 }))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    let (ir, _) = ui.allocate_exact_size(Vec2::splat(28.0), Sense::hover());
+                                    draw_icon(ui.painter(), ir, Icon::Image, p.green);
+                                    ui.vertical(|ui| {
+                                        ui.horizontal(|ui| {
+                                            ui.label(RichText::new("MogDop").size(22.0).strong().color(p.ink));
+                                            ui.add_space(-6.0);
+                                            ui.label(RichText::new("Pixes").size(22.0).strong().color(p.green));
+                                        });
+                                        ui.label(
+                                            RichText::new(tr(
+                                                lang,
+                                                "Пиксельный редактор со слоями и покадровой анимацией",
+                                                "Pixel art editor with layers and frame-by-frame animation",
+                                            ))
+                                            .size(12.0)
+                                            .color(p.muted),
+                                        );
+                                    });
+                                });
+                            });
+
+                        ui.add_space(12.0);
+
+                        if is_mobile {
+                            self.render_start_actions(ui, p, lang);
+                            ui.add_space(12.0);
+                            self.render_start_recents(ui, p, lang, is_en, now);
+                        } else {
+                            ui.columns(2, |cols| {
+                                self.render_start_actions(&mut cols[0], p, lang);
+                                self.render_start_recents(&mut cols[1], p, lang, is_en, now);
+                            });
+                        }
+
+                        ui.add_space(12.0);
+                        if is_mobile {
+                            if ui
+                                .checkbox(
+                                    &mut self.settings.show_start_menu,
+                                    RichText::new(tr(
+                                        lang,
+                                        "Открывать главное меню при старте",
+                                        "Show start menu on launch",
+                                    ))
+                                    .size(11.0)
+                                    .color(p.muted),
+                                )
+                                .changed()
+                            {
+                                self.settings.save();
+                            }
+                            ui.label(
+                                RichText::new(tr(
+                                    lang,
+                                    "Все файлы обрабатываются локально",
+                                    "All files are processed locally",
+                                ))
+                                .size(10.0)
+                                .color(p.muted),
+                            );
+                        } else {
+                            ui.horizontal(|ui| {
+                                if ui
+                                    .checkbox(
+                                        &mut self.settings.show_start_menu,
+                                        RichText::new(tr(
+                                            lang,
+                                            "Открывать главное меню при старте",
+                                            "Show start menu on launch",
+                                        ))
+                                        .size(11.0)
+                                        .color(p.muted),
+                                    )
+                                    .changed()
+                                {
+                                    self.settings.save();
+                                }
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.label(
+                                        RichText::new(tr(
+                                            lang,
+                                            "Все файлы обрабатываются локально",
+                                            "All files are processed locally",
+                                        ))
+                                        .size(10.0)
+                                        .color(p.muted),
+                                    );
+                                });
+                            });
+                        }
+                    });
+                });
+                ui.add_space(24.0);
+            });
+        });
+    }
+
+    fn render_start_actions(&mut self, ui: &mut egui::Ui, p: Palette, lang: Language) {
+        EguiFrame::NONE
+            .fill(p.panel)
+            .stroke(Stroke::new(1.0, p.line))
+            .inner_margin(egui::Margin::same(16))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.label(
+                    RichText::new(tr(lang, "НАЧАЛО РАБОТЫ", "GET STARTED"))
+                        .monospace()
+                        .size(9.0)
+                        .color(p.muted),
+                );
+                ui.add_space(10.0);
+
+                // Continue current work
+                let continue_label = if self.dirty {
+                    format!(
+                        "{}: {} *",
+                        tr(lang, "Продолжить", "Continue"),
+                        self.document.name
+                    )
+                } else {
+                    format!(
+                        "{}: {}",
+                        tr(lang, "Продолжить", "Continue"),
+                        self.document.name
+                    )
+                };
+                if ui
+                    .add_sized(
+                        [ui.available_width(), 38.0],
+                        egui::Button::new(RichText::new(continue_label).size(12.0).color(p.on_green))
+                            .fill(p.green)
+                            .corner_radius(CornerRadius::ZERO),
+                    )
+                    .clicked()
+                {
+                    self.show_start_menu = false;
+                }
+                ui.add_space(6.0);
+
+                let btn_size = Vec2::new(ui.available_width(), 34.0);
+                if ui
+                    .add_sized(
+                        btn_size,
+                        egui::Button::new(RichText::new(tr(lang, "Новый проект…", "New project…")).size(12.0))
+                            .stroke(Stroke::new(1.0, p.line))
+                            .corner_radius(CornerRadius::ZERO),
+                    )
+                    .clicked()
+                {
+                    self.request_action(PendingAction::NewProject);
+                }
+                ui.add_space(4.0);
+
+                if ui
+                    .add_sized(
+                        btn_size,
+                        egui::Button::new(
+                            RichText::new(tr(
+                                lang,
+                                "Открыть файл (.pixes, PNG, GIF, ASE)…",
+                                "Open file (.pixes, PNG, GIF, ASE)…",
+                            ))
+                            .size(12.0),
+                        )
+                        .stroke(Stroke::new(1.0, p.line))
+                        .corner_radius(CornerRadius::ZERO),
+                    )
+                    .clicked()
+                {
+                    self.request_action(PendingAction::OpenFile);
+                }
+                ui.add_space(4.0);
+
+                if ui
+                    .add_sized(
+                        btn_size,
+                        egui::Button::new(
+                            RichText::new(tr(lang, "Открыть пример спрайта", "Open sample sprite")).size(12.0),
+                        )
+                        .stroke(Stroke::new(1.0, p.line))
+                        .corner_radius(CornerRadius::ZERO),
+                    )
+                    .clicked()
+                {
+                    self.request_action(PendingAction::OpenSample);
+                }
+
+                ui.add_space(10.0);
+                ui.separator();
+                ui.add_space(8.0);
+
+                ui.horizontal(|ui| {
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new(tr(lang, "Настройки", "Settings")).size(11.0))
+                                .stroke(Stroke::new(1.0, p.line))
+                                .corner_radius(CornerRadius::ZERO),
+                        )
+                        .clicked()
+                    {
+                        self.open_settings(SettingsTab::General);
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new(tr(lang, "Горячие клавиши", "Hotkeys")).size(11.0))
+                                .stroke(Stroke::new(1.0, p.line))
+                                .corner_radius(CornerRadius::ZERO),
+                        )
+                        .clicked()
+                    {
+                        self.open_settings(SettingsTab::Hotkeys);
+                    }
+                    if ui
+                        .add(
+                            egui::Button::new(RichText::new(tr(lang, "Справка", "Help")).size(11.0))
+                                .stroke(Stroke::new(1.0, p.line))
+                                .corner_radius(CornerRadius::ZERO),
+                        )
+                        .clicked()
+                    {
+                        self.open_settings(SettingsTab::Help);
+                    }
+                });
+            });
+    }
+
+    fn render_start_recents(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: Palette,
+        lang: Language,
+        is_en: bool,
+        now: u64,
+    ) {
+        let items = self.recents.items().to_vec();
+        let mut open_id: Option<String> = None;
+        let mut remove_id: Option<String> = None;
+        let mut clear_all = false;
+
+        EguiFrame::NONE
+            .fill(p.panel)
+            .stroke(Stroke::new(1.0, p.line))
+            .inner_margin(egui::Margin::same(16))
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(
+                        RichText::new(tr(lang, "ПОСЛЕДНИЕ РАБОТЫ И ФАЙЛЫ", "RECENT PROJECTS & FILES"))
+                            .monospace()
+                            .size(9.0)
+                            .color(p.muted),
+                    );
+                    if !items.is_empty() {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if ui
+                                .add(
+                                    egui::Button::new(
+                                        RichText::new(tr(lang, "Очистить", "Clear"))
+                                            .size(10.0)
+                                            .color(p.muted),
+                                    )
+                                    .frame(false),
+                                )
+                                .clicked()
+                            {
+                                clear_all = true;
+                            }
+                        });
+                    }
+                });
+                ui.add_space(10.0);
+
+                if items.is_empty() {
+                    EguiFrame::NONE
+                        .fill(p.paper)
+                        .stroke(Stroke::new(1.0, p.line))
+                        .inner_margin(egui::Margin::same(14))
+                        .show(ui, |ui| {
+                            ui.set_width(ui.available_width());
+                            ui.label(
+                                RichText::new(tr(
+                                    lang,
+                                    "Список пока пуст.",
+                                    "No recent projects yet.",
+                                ))
+                                .size(12.0)
+                                .color(p.ink),
+                            );
+                            ui.label(
+                                RichText::new(tr(
+                                    lang,
+                                    "Созданные, открытые и сохранённые проекты появятся здесь для быстрого доступа.",
+                                    "Created, opened, and saved projects will appear here for quick access.",
+                                ))
+                                .size(11.0)
+                                .color(p.muted),
+                            );
+                        });
+                } else {
+                    for item in &items {
+                        let meta = format!(
+                            "{}×{} px · {} {} · {} {} · {}",
+                            item.width,
+                            item.height,
+                            item.layers_count,
+                            tr(lang, "сл.", "layers"),
+                            item.frames_count,
+                            tr(lang, "кадр.", "frames"),
+                            format_relative_time(item.updated_at, now, is_en)
+                        );
+                        EguiFrame::NONE
+                            .fill(p.paper)
+                            .stroke(Stroke::new(1.0, p.line))
+                            .inner_margin(egui::Margin::symmetric(10, 8))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                ui.horizontal(|ui| {
+                                    ui.vertical(|ui| {
+                                        ui.label(RichText::new(&item.name).size(12.0).strong().color(p.ink));
+                                        ui.label(RichText::new(meta).monospace().size(9.0).color(p.muted));
+                                    });
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if icon_button(
+                                            ui,
+                                            Icon::Close,
+                                            24.0,
+                                            false,
+                                            p.muted,
+                                            p.wash,
+                                            p.warn,
+                                            p.wash,
+                                            tr(lang, "Убрать из списка", "Remove from list"),
+                                        )
+                                        .clicked()
+                                        {
+                                            remove_id = Some(item.id.clone());
+                                        }
+                                        if ui
+                                            .add(
+                                                egui::Button::new(
+                                                    RichText::new(tr(lang, "Открыть", "Open"))
+                                                        .size(11.0)
+                                                        .color(p.green),
+                                                )
+                                                .stroke(Stroke::new(1.0, p.green))
+                                                .corner_radius(CornerRadius::ZERO),
+                                            )
+                                            .clicked()
+                                        {
+                                            open_id = Some(item.id.clone());
+                                        }
+                                    });
+                                });
+                            });
+                        ui.add_space(4.0);
+                    }
+                }
+            });
+
+        if clear_all {
+            self.recents.clear();
+        } else if let Some(id) = remove_id {
+            self.recents.remove(&id);
+        } else if let Some(id) = open_id {
+            self.request_action(PendingAction::OpenRecent(id));
+        }
+    }
+
+    fn render_unsaved_content(&mut self, ui: &mut egui::Ui, ctx: &Context, p: Palette) -> bool {
+        let lang = self.settings.language;
+        let mut close = false;
+        let mut save_and_go = false;
+        let mut discard_and_go = false;
+
+        ui.horizontal(|ui| {
+            let (ir, _) = ui.allocate_exact_size(Vec2::splat(20.0), Sense::hover());
+            draw_icon(ui.painter(), ir, Icon::Warning, p.warn);
+            ui.vertical(|ui| {
+                ui.label(
+                    RichText::new(match lang {
+                        Language::Ru => format!("В проекте «{}» есть несохранённые изменения.", self.document.name),
+                        Language::En => format!("Project \"{}\" has unsaved changes.", self.document.name),
+                    })
+                    .size(12.0)
+                    .color(p.ink),
+                );
+                ui.label(
+                    RichText::new(tr(
+                        lang,
+                        "Сохранить файл .pixes перед продолжением?",
+                        "Save the .pixes file before continuing?",
+                    ))
+                    .size(11.0)
+                    .color(p.muted),
+                );
+            });
+        });
+
+        ui.add_space(12.0);
+        ui.horizontal_wrapped(|ui| {
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new(tr(lang, "Сохранить и продолжить", "Save & continue"))
+                            .size(11.0)
+                            .color(p.on_green),
+                    )
+                    .fill(p.green)
+                    .corner_radius(CornerRadius::ZERO),
+                )
+                .clicked()
+            {
+                save_and_go = true;
+            }
+            if ui
+                .add(
+                    egui::Button::new(
+                        RichText::new(tr(lang, "Не сохранять", "Discard"))
+                            .size(11.0)
+                            .color(p.warn),
+                    )
+                    .stroke(Stroke::new(1.0, p.warn))
+                    .corner_radius(CornerRadius::ZERO),
+                )
+                .clicked()
+            {
+                discard_and_go = true;
+            }
+            if ui
+                .add(
+                    egui::Button::new(RichText::new(tr(lang, "Отмена", "Cancel")).size(11.0))
+                        .stroke(Stroke::new(1.0, p.line))
+                        .corner_radius(CornerRadius::ZERO),
+                )
+                .clicked()
+            {
+                close = true;
+            }
+        });
+
+        if save_and_go {
+            if self.save_project_file(ctx) {
+                if let Some(action) = self.pending_action.take() {
+                    self.execute_pending_action(action);
+                }
+                return true;
+            }
+            return false;
+        }
+        if discard_and_go {
+            if let Some(action) = self.pending_action.take() {
+                self.dirty = false;
+                self.sync_before_unload();
+                self.execute_pending_action(action);
+            }
+            return true;
+        }
+        close
+    }
+
+    fn render_settings_content(&mut self, ui: &mut egui::Ui, ctx: &Context, p: Palette) -> bool {
+        let lang = self.settings.language;
+        let mut close = false;
+        let mut changed = false;
+
+        // Tab bar
+        ui.horizontal_wrapped(|ui| {
+            let tabs = [
+                (SettingsTab::General, tr(lang, "Основные", "General")),
+                (SettingsTab::Appearance, tr(lang, "Оформление", "Appearance")),
+                (SettingsTab::Hotkeys, tr(lang, "Клавиши", "Hotkeys")),
+                (SettingsTab::Help, tr(lang, "Справка", "Help")),
+            ];
+            for (tab, label) in tabs {
+                let active = self.settings_tab == tab;
+                let btn = egui::Button::new(
+                    RichText::new(label)
+                        .size(11.0)
+                        .color(if active { p.on_green } else { p.ink }),
+                )
+                .fill(if active { p.green } else { p.paper })
+                .stroke(Stroke::new(1.0, if active { p.green } else { p.line }))
+                .corner_radius(CornerRadius::ZERO);
+                if ui.add(btn).clicked() {
+                    self.settings_tab = tab;
+                    self.capturing_hotkey = None;
+                }
+            }
+        });
+        ui.separator();
+
+        egui::ScrollArea::vertical()
+            .max_height(360.0)
+            .show(ui, |ui| match self.settings_tab {
+                SettingsTab::General => {
+                    ui.label(RichText::new(tr(lang, "Язык интерфейса", "Interface language")).size(11.0).strong());
+                    ui.horizontal(|ui| {
+                        for option in Language::ALL {
+                            if ui
+                                .selectable_value(&mut self.settings.language, option, option.label())
+                                .changed()
+                            {
+                                changed = true;
+                            }
+                        }
+                    });
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+
+                    if ui
+                        .checkbox(
+                            &mut self.settings.show_start_menu,
+                            tr(lang, "Показывать главное меню при старте", "Show start menu on launch"),
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    if ui
+                        .checkbox(
+                            &mut self.settings.confirm_unsaved,
+                            tr(lang, "Предупреждать о несохранённых изменениях", "Warn about unsaved changes"),
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                        self.sync_before_unload();
+                    }
+                    if ui
+                        .checkbox(
+                            &mut self.settings.autosave_recents,
+                            tr(lang, "Запоминать проекты в списке «Последние»", "Save projects to Recent list"),
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+                    if ui
+                        .checkbox(
+                            &mut self.settings.default_grid,
+                            tr(lang, "Включать пиксельную сетку по умолчанию", "Enable pixel grid by default"),
+                        )
+                        .changed()
+                    {
+                        changed = true;
+                    }
+
+                    ui.add_space(8.0);
+                    ui.separator();
+                    ui.add_space(6.0);
+                    ui.label(RichText::new(tr(lang, "Новый проект по умолчанию", "New project defaults")).size(11.0).strong());
+                    ui.horizontal(|ui| {
+                        ui.label(tr(lang, "Ширина:", "Width:"));
+                        if ui
+                            .add(egui::DragValue::new(&mut self.settings.default_width).range(1..=2048).suffix(" px"))
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                        ui.label(tr(lang, "Высота:", "Height:"));
+                        if ui
+                            .add(egui::DragValue::new(&mut self.settings.default_height).range(1..=2048).suffix(" px"))
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                    });
+                    ui.horizontal(|ui| {
+                        ui.label("FPS:");
+                        if ui
+                            .add(egui::DragValue::new(&mut self.settings.default_fps).range(1..=30))
+                            .changed()
+                        {
+                            changed = true;
+                        }
+                    });
+                }
+                SettingsTab::Appearance => {
+                    ui.label(RichText::new(tr(lang, "Тема оформления", "Theme")).size(11.0).strong());
+                    ui.horizontal(|ui| {
+                        if ui
+                            .selectable_value(
+                                &mut self.settings.theme,
+                                ThemeMode::Light,
+                                tr(lang, "Светлая", "Light"),
+                            )
+                            .changed()
+                        {
+                            self.theme = ThemeMode::Light;
+                            self.apply_current_theme(ctx);
+                            changed = true;
+                        }
+                        if ui
+                            .selectable_value(
+                                &mut self.settings.theme,
+                                ThemeMode::Dark,
+                                tr(lang, "Тёмная", "Dark"),
+                            )
+                            .changed()
+                        {
+                            self.theme = ThemeMode::Dark;
+                            self.apply_current_theme(ctx);
+                            changed = true;
+                        }
+                    });
+
+                    ui.add_space(10.0);
+                    ui.label(RichText::new(tr(lang, "Акцентный цвет", "Accent color")).size(11.0).strong());
+                    ui.add_space(4.0);
+                    for preset in AccentColor::ALL {
+                        let (swatch, _, _) = preset.colors(self.theme);
+                        let selected = self.settings.accent == preset;
+                        ui.horizontal(|ui| {
+                            let (sr, _) = ui.allocate_exact_size(Vec2::splat(16.0), Sense::hover());
+                            ui.painter().rect_filled(sr, 0.0, swatch);
+                            ui.painter().rect_stroke(
+                                sr,
+                                0.0,
+                                Stroke::new(1.0, p.ink),
+                                egui::StrokeKind::Inside,
+                            );
+                            if ui
+                                .selectable_label(selected, preset.label(lang))
+                                .clicked()
+                            {
+                                self.settings.accent = preset;
+                                self.apply_current_theme(ctx);
+                                changed = true;
+                            }
+                        });
+                    }
+
+                    ui.add_space(10.0);
+                    if ui
+                        .button(tr(lang, "Сбросить фон холста", "Reset canvas backdrop"))
+                        .clicked()
+                    {
+                        self.custom_board_bg = None;
+                    }
+                }
+                SettingsTab::Hotkeys => {
+                    ui.horizontal(|ui| {
+                        ui.label(
+                            RichText::new(tr(
+                                lang,
+                                "Нажмите на клавишу, чтобы переназначить. Esc отменяет ввод.",
+                                "Click a key button to rebind. Esc cancels capture.",
+                            ))
+                            .size(11.0)
+                            .color(p.muted),
+                        );
+                    });
+                    ui.add_space(6.0);
+                    for action in HotkeyAction::ALL {
+                        let is_capturing = self.capturing_hotkey == Some(action);
+                        let current = self.settings.hotkeys.get(action).to_string();
+                        let conflict = self.settings.hotkeys.has_conflict(action);
+
+                        ui.horizontal(|ui| {
+                            ui.label(RichText::new(action.label(lang)).size(11.0));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if !current.is_empty() && !is_capturing {
+                                    if ui
+                                        .add(
+                                            egui::Button::new(RichText::new("×").size(10.0).color(p.muted))
+                                                .frame(false),
+                                        )
+                                        .on_hover_text(tr(lang, "Очистить", "Clear"))
+                                        .clicked()
+                                    {
+                                        self.settings.hotkeys.set(action, String::new());
+                                        changed = true;
+                                    }
+                                }
+                                let btn_text = if is_capturing {
+                                    tr(lang, "Нажмите…", "Press key…").to_string()
+                                } else if current.is_empty() {
+                                    tr(lang, "—", "—").to_string()
+                                } else {
+                                    current
+                                };
+                                let border = if is_capturing {
+                                    p.green
+                                } else if conflict {
+                                    p.warn
+                                } else {
+                                    p.line
+                                };
+                                if ui
+                                    .add_sized(
+                                        [88.0, 22.0],
+                                        egui::Button::new(
+                                            RichText::new(btn_text)
+                                                .monospace()
+                                                .size(10.0)
+                                                .color(if conflict { p.warn } else { p.ink }),
+                                        )
+                                        .stroke(Stroke::new(1.0, border))
+                                        .corner_radius(CornerRadius::ZERO),
+                                    )
+                                    .clicked()
+                                {
+                                    self.capturing_hotkey = if is_capturing { None } else { Some(action) };
+                                }
+                            });
+                        });
+                    }
+                    ui.add_space(8.0);
+                    if ui
+                        .button(tr(lang, "Сбросить по умолчанию", "Reset to defaults"))
+                        .clicked()
+                    {
+                        self.settings.hotkeys.reset();
+                        self.capturing_hotkey = None;
+                        changed = true;
+                    }
+                }
+                SettingsTab::Help => {
+                    ui.label(RichText::new("MogDopPixes 0.1.0").size(13.0).strong());
+                    ui.label(
+                        RichText::new(tr(
+                            lang,
+                            "Локальный пиксельный редактор со слоями, покадровой анимацией, палитрами и экспортом в PNG/JPEG/GIF/спрайт-лист.",
+                            "Local pixel art editor with layers, frame-by-frame animation, palettes, and PNG/JPEG/GIF/spritesheet export.",
+                        ))
+                        .size(11.0)
+                        .color(p.muted),
+                    );
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(tr(lang, "Поддерживаемые форматы", "Supported formats")).size(11.0).strong());
+                    ui.label(RichText::new("• Проекты: .pixes (JSON v1), .ase / .aseprite (импорт)").size(11.0));
+                    ui.label(RichText::new("• Изображения: PNG, JPEG, WebP, GIF").size(11.0));
+                    ui.label(RichText::new("• Палитры: JASC PAL, GPL, HEX, TXT").size(11.0));
+                    ui.add_space(8.0);
+                    ui.label(RichText::new(tr(lang, "Системные сочетания", "System shortcuts")).size(11.0).strong());
+                    ui.label(RichText::new(tr(lang, "Ctrl+N — новый проект · Ctrl+O — открыть файл", "Ctrl+N — new project · Ctrl+O — open file")).size(11.0));
+                    ui.label(RichText::new(tr(lang, "Ctrl+S — сохранить .pixes · Ctrl+E — экспорт", "Ctrl+S — save .pixes · Ctrl+E — export")).size(11.0));
+                    ui.label(RichText::new(tr(lang, "Ctrl+Z / Ctrl+Shift+Z — отмена и повтор", "Ctrl+Z / Ctrl+Shift+Z — undo and redo")).size(11.0));
+                    ui.label(RichText::new(tr(lang, "Ctrl+C / X / V / A — копировать, вырезать, вставить, всё", "Ctrl+C / X / V / A — copy, cut, paste, select all")).size(11.0));
+                    ui.label(RichText::new(tr(lang, "Ctrl+, — открыть настройки", "Ctrl+, — open settings")).size(11.0));
+                    ui.add_space(8.0);
+                    ui.label(
+                        RichText::new(tr(
+                            lang,
+                            "Настройки и последние проекты хранятся только локально (в браузере — localStorage, на ПК — в папке конфигурации).",
+                            "Settings and recent projects are stored locally (localStorage in the browser, config directory on desktop).",
+                        ))
+                        .size(10.0)
+                        .color(p.muted),
+                    );
+                }
+            });
+
+        if changed {
+            self.settings.save();
+        }
+
+        ui.add_space(8.0);
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add(
+                        egui::Button::new(RichText::new(tr(lang, "Готово", "Done")).size(11.0).color(p.on_green))
+                            .fill(p.green)
+                            .corner_radius(CornerRadius::ZERO),
+                    )
+                    .clicked()
+                {
+                    close = true;
+                }
+            });
+        });
+        close
     }
 
     fn render_toast(&mut self, ctx: &Context, p: Palette) {

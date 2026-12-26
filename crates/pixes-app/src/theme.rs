@@ -1,9 +1,12 @@
 //! MogDopTeam color palette and strict square geometry for egui.
+use crate::settings::AccentColor;
 use egui::{Color32, CornerRadius, FontData, FontDefinitions, FontFamily, Stroke, Style, Visuals};
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThemeMode {
+    #[default]
     Light,
     Dark,
 }
@@ -21,6 +24,7 @@ pub struct Palette {
     pub board_mark: Color32,
     pub on_green: Color32,
     pub checker: Color32,
+    pub warn: Color32,
 }
 
 impl Palette {
@@ -36,6 +40,7 @@ impl Palette {
         board_mark: Color32::from_rgb(0xd3, 0xd6, 0xca),
         on_green: Color32::from_rgb(0xff, 0xfe, 0xfa),
         checker: Color32::from_rgb(0xe4, 0xe6, 0xde),
+        warn: Color32::from_rgb(0x9c, 0x4f, 0x3d),
     };
 
     pub const DARK: Palette = Palette {
@@ -50,13 +55,23 @@ impl Palette {
         board_mark: Color32::from_rgb(0x35, 0x40, 0x37),
         on_green: Color32::from_rgb(0x19, 0x24, 0x1b),
         checker: Color32::from_rgb(0x2b, 0x36, 0x2e),
+        warn: Color32::from_rgb(0xe0, 0x9a, 0x88),
     };
 
     pub fn for_mode(mode: ThemeMode) -> Palette {
-        match mode {
+        Self::for_mode_and_accent(mode, AccentColor::Forest)
+    }
+
+    pub fn for_mode_and_accent(mode: ThemeMode, accent: AccentColor) -> Palette {
+        let mut palette = match mode {
             ThemeMode::Light => Self::LIGHT,
             ThemeMode::Dark => Self::DARK,
-        }
+        };
+        let (accent_color, wash_color, on_accent_color) = accent.colors(mode);
+        palette.green = accent_color;
+        palette.wash = wash_color;
+        palette.on_green = on_accent_color;
+        palette
     }
 }
 
@@ -87,8 +102,8 @@ pub fn install_fonts(ctx: &egui::Context) {
     ctx.set_fonts(fonts);
 }
 
-pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
-    let palette = Palette::for_mode(mode);
+pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode, accent: AccentColor) {
+    let palette = Palette::for_mode_and_accent(mode, accent);
     let mut style = Style::default();
     let mut visuals = match mode {
         ThemeMode::Light => Visuals::light(),
@@ -144,5 +159,11 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) {
     style.spacing.button_padding = egui::vec2(6.0, 4.0);
     style.spacing.window_margin = egui::Margin::same(12);
     style.spacing.menu_margin = egui::Margin::same(4);
-    ctx.set_style(style);
+
+    let egui_theme = match mode {
+        ThemeMode::Light => egui::Theme::Light,
+        ThemeMode::Dark => egui::Theme::Dark,
+    };
+    ctx.set_theme(egui_theme);
+    ctx.set_style_of(egui_theme, style);
 }

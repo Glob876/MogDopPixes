@@ -50,8 +50,19 @@ export async function mountPixes(
   await ensureWasm();
   const handle: EditorHandle = await start_editor(canvas, options.theme);
 
+  const onBeforeUnload = (event: BeforeUnloadEvent): string | undefined => {
+    if ((window as unknown as { __pixes_dirty__?: boolean }).__pixes_dirty__) {
+      event.preventDefault();
+      event.returnValue = "";
+      return "";
+    }
+    return undefined;
+  };
+  window.addEventListener("beforeunload", onBeforeUnload);
+
   return {
     destroy() {
+      window.removeEventListener("beforeunload", onBeforeUnload);
       handle.destroy();
       if (createdCanvas && canvas.parentElement === element) {
         canvas.remove();

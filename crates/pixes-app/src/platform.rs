@@ -1,4 +1,4 @@
-//! Platform abstractions for file save/open, theme persistence, and clock.
+//! Platform abstractions for file save/open, persistent storage, timestamps, and unload guard.
 use std::sync::{Arc, Mutex};
 
 pub struct ImportedFile {
@@ -9,21 +9,42 @@ pub struct ImportedFile {
 pub type Inbox = Arc<Mutex<Vec<ImportedFile>>>;
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn save_file(filename: &str, bytes: &[u8]) -> Result<(), String> {
+fn storage_dir() -> Option<std::path::PathBuf> {
+    #[cfg(target_os = "windows")]
+    {
+        if let Some(app_data) = std::env::var_os("APPDATA") {
+            return Some(std::path::PathBuf::from(app_data).join("MogDopPixes"));
+        }
+    }
+    if let Some(xdg) = std::env::var_os("XDG_CONFIG_HOME") {
+        return Some(std::path::PathBuf::from(xdg).join("mogdoppixes"));
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        return Some(std::path::PathBuf::from(home).join(".config").join("mogdoppixes"));
+    }
+    None
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn save_file(filename: &str, bytes: &[u8]) -> Result<bool, String> {
     let path = rfd::FileDialog::new()
         .set_file_name(filename)
         .save_file();
     if let Some(path) = path {
         std::fs::write(path, bytes).map_err(|error| error.to_string())?;
+        return Ok(true);
     }
-    Ok(())
+    Ok(false)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn open_file_async(inbox: Inbox, accept: &str) {
     let mut dialog = rfd::FileDialog::new();
     if accept.contains("pixes") {
-        dialog = dialog.add_filter("Изображения и проекты", &["pixes", "png", "jpg", "jpeg", "webp", "gif", "ase", "aseprite"]);
+        dialog = dialog.add_filter(
+            "Изображения и проекты",
+            &["pixes", "png", "jpg", "jpeg", "webp", "gif", "ase", "aseprite"],
+        );
     } else if accept.contains("pal") {
         dialog = dialog.add_filter("Палитры", &["pal", "gpl", "hex", "txt"]);
     }
@@ -41,15 +62,44 @@ pub fn open_file_async(inbox: Inbox, accept: &str) {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn read_storage(_key: &str) -> Option<String> {
-    None
+pub fn read_storage(key: &str) -> Option<String> {
+    let dir = storage_dir()?;
+    let safe_key: String = key
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_')
+        .collect();
+    let path = dir.join(format!("{safe_key}.json"));
+    std::fs::read_to_string(path).ok()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn write_storage(_key: &str, _value: &str) {}
+pub fn write_storage(key: &str, value: &str) {
+    let Some(dir) = storage_dir() else {
+        return;
+    };
+    let safe_key: String = key
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_')
+        .collect();
+    if std::fs::create_dir_all(&dir).is_ok() {
+        let path = dir.join(format!("{safe_key}.json"));
+        let _ = std::fs::write(path, value);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn current_timestamp_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|duration| duration.as_secs())
+        .unwrap_or(0)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn set_before_unload(_enabled: bool) {}
 
 #[cfg(target_arch = "wasm32")]
-pub fn save_file(filename: &str, bytes: &[u8]) -> Result<(), String> {
+pub fn save_file(filename: &str, bytes: &[u8]) -> Result<bool, String> {
     use wasm_bindgen::JsCast;
     let window = web_sys::window().ok_or("Нет окна браузера.")?;
     let document = window.document().ok_or("Нет документа.")?;
@@ -86,7 +136,7 @@ pub fn save_file(filename: &str, bytes: &[u8]) -> Result<(), String> {
         let _ = body.remove_child(&anchor);
     }
     let _ = web_sys::Url::revoke_object_url(&url);
-    Ok(())
+    Ok(true)
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -148,4 +198,24 @@ pub fn write_storage(key: &str, value: &str) {
     if let Some(Ok(Some(storage))) = web_sys::window().map(|w| w.local_storage()) {
         let _ = storage.set_item(key, value);
     }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn current_timestamp_secs() -> u64 {
+    let millis = js_sys::Date::now();
+    if millis.is_finite() && millis > 0.0 {
+        (millis / 1000.0) as u64
+    } else {
+        0
+    }
+}
+
+#[cfg(target_arch = "wasm32")]
+pub fn set_before_unload(enabled: bool) {
+    use wasm_bindgen::JsValue;
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let flag_key = JsValue::from_str("__pixes_dirty__");
+    let _ = js_sys::Reflect::set(&window, &flag_key, &JsValue::from_bool(enabled));
 }

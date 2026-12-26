@@ -3,11 +3,14 @@ pub mod app;
 pub mod art;
 pub mod document;
 pub mod files;
+pub mod i18n;
 pub mod icons;
 pub mod pixelfont;
 pub mod platform;
 pub mod raster;
+pub mod recents;
 pub mod render;
+pub mod settings;
 pub mod theme;
 
 pub use app::MogDopPixesApp;
