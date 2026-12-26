@@ -1,3 +1,3 @@
 [workspace]
-members = ["crates/pixel-core"]
+members = ["crates/pixel-core", "crates/pixes-app"]
 resolver = "2"

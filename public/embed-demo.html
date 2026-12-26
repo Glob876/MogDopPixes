@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Пример встраивания MogDopPixes</title>
+    <style>
+      body {
+        margin: 0;
+        font-family: sans-serif;
+        background: #f7f6f2;
+        color: #292f29;
+      }
+      .site-wrap {
+        max-width: 1120px;
+        margin: 0 auto;
+        padding: 24px 16px;
+      }
+      .embed-frame {
+        width: 100%;
+        height: 680px;
+        border: 1px solid #dedfd6;
+        background: #fffefa;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="site-wrap">
+      <h1>Встроенный редактор MogDopPixes</h1>
+      <p>Редактор работает внутри выделенного блока на странице сайта через iframe или JS API <code>MogDopPixes.mount()</code>.</p>
+      <iframe
+        class="embed-frame"
+        src="./index.html"
+        title="MogDopPixes"
+        loading="lazy"
+      ></iframe>
+    </div>
+  </body>
+</html>

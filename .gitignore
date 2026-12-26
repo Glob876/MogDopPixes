@@ -4,6 +4,7 @@ target/
 *.log
 .DS_Store
 src/wasm/
+src/wasm-app/
 src/wasm-binary.ts
 release/
 test-results/
