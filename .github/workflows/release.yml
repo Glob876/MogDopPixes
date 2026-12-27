@@ -7,10 +7,16 @@ on:
         required: true
 permissions:
   contents: write
+# Platform jobs are independent. fail-fast does not apply to separate jobs;
+# publish still runs when some platforms fail and uploads whatever artifacts exist.
+concurrency:
+  group: release-${{ inputs.tag }}
+  cancel-in-progress: false
 
 jobs:
   build-linux:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       CARGO_BUILD_JOBS: 2
     steps:
@@ -66,12 +72,14 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: release-linux
+          if-no-files-found: error
           path: |
             release/*.tar.gz
             release/*.AppImage
 
   build-windows:
     runs-on: windows-latest
+    timeout-minutes: 45
     env:
       CARGO_BUILD_JOBS: 2
     steps:
@@ -105,10 +113,17 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: release-windows
+          if-no-files-found: error
           path: release/*.exe
 
+  # macos-latest is Apple Silicon. On 2026-12-26 the second release run never
+  # acquired a hosted macOS runner: the job stayed queued for ~15 minutes with
+  # runner_id 0 and was cancelled with "The job was not acquired by Runner of
+  # type hosted even after multiple attempts". If that happens again, retry on
+  # the macos-15 arm64 image before giving up on the macOS artifact.
   build-macos:
     runs-on: macos-latest
+    timeout-minutes: 45
     env:
       CARGO_BUILD_JOBS: 2
     steps:
@@ -155,10 +170,66 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: release-macos
+          if-no-files-found: error
+          path: release/*.tar.gz
+
+  build-macos-fallback:
+    needs: build-macos
+    if: ${{ always() && !cancelled() && needs.build-macos.result != 'success' }}
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: 2
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.tag }}
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Build native macOS binary
+        run: cargo build --release --locked -p mogdoppixes-app --bin mogdoppixes
+      - name: Package macOS app archive
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION="${TAG#v}"
+          mkdir -p release stage/MogDopPixes.app/Contents/MacOS stage/MogDopPixes.app/Contents/Resources
+          cp target/release/mogdoppixes stage/MogDopPixes.app/Contents/MacOS/mogdoppixes
+          cp public/icon.png LICENSE THIRD_PARTY_NOTICES.md stage/MogDopPixes.app/Contents/Resources/
+          cat > stage/MogDopPixes.app/Contents/Info.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>MogDopPixes</string>
+            <key>CFBundleDisplayName</key>
+            <string>MogDopPixes</string>
+            <key>CFBundleIdentifier</key>
+            <string>ru.mogdopteam.pixes</string>
+            <key>CFBundleExecutable</key>
+            <string>mogdoppixes</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>CFBundleShortVersionString</key>
+            <string>${VERSION}</string>
+            <key>CFBundleVersion</key>
+            <string>${VERSION}</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+          </dict>
+          </plist>
+          EOF
+          tar -czf "release/MogDopPixes-${VERSION}-macos-arm64.tar.gz" -C stage MogDopPixes.app
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          if-no-files-found: error
           path: release/*.tar.gz
 
   build-web:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     env:
       CARGO_BUILD_JOBS: 2
     steps:
@@ -186,25 +257,68 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: release-web
+          if-no-files-found: error
           path: release/*.zip
 
   publish:
-    needs: [build-linux, build-windows, build-macos, build-web]
+    needs:
+      - build-linux
+      - build-windows
+      - build-macos
+      - build-macos-fallback
+      - build-web
+    if: >-
+      ${{
+        always() &&
+        !cancelled() &&
+        (
+          needs.build-linux.result == 'success' ||
+          needs.build-windows.result == 'success' ||
+          needs.build-web.result == 'success' ||
+          needs.build-macos.result == 'success' ||
+          needs.build-macos-fallback.result == 'success'
+        )
+      }}
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
+      - name: Require at least one artifact
+        run: |
+          set -euo pipefail
+          cd artifacts
+          shopt -s nullglob
+          files=(*)
+          if ((${#files[@]} == 0)); then
+            echo "No release artifacts were produced."
+            exit 1
+          fi
+          ls -la
       - name: Generate SHA256SUMS
         run: |
+          set -euo pipefail
           cd artifacts
-          sha256sum * > SHA256SUMS
+          shopt -s nullglob
+          files=(*)
+          sha256sum "${files[@]}" > SHA256SUMS
           cat SHA256SUMS
+      - name: Summarize platform results
+        run: |
+          {
+            echo "linux: ${{ needs.build-linux.result }}"
+            echo "windows: ${{ needs.build-windows.result }}"
+            echo "macos: ${{ needs.build-macos.result }}"
+            echo "macos-fallback: ${{ needs.build-macos-fallback.result }}"
+            echo "web: ${{ needs.build-web.result }}"
+          } | tee platform-results.txt
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ inputs.tag }}
           name: MogDopPixes ${{ inputs.tag }}
           draft: false
           generate_release_notes: true
+          fail_on_unmatched_files: false
           files: artifacts/*

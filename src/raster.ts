@@ -1,4 +1,4 @@
-import { line_points, flood_mask } from "./wasm/mogdoppixes_core";
+import { line_points, flood_mask } from "./wasm-app/mogdoppixes_app";
 import { bytes } from "./core";
 import { blendPixel } from "./render";
 export interface BrushOptions {

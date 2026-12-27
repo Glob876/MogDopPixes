@@ -406,7 +406,7 @@ pub fn icon_button(
             painter.rect_stroke(
                 rect,
                 0.0,
-                Stroke::new(1.0, active_border),
+                Stroke::new(1.0_f32, active_border),
                 egui::StrokeKind::Inside,
             );
         } else if response.hovered() {
